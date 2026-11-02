@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { refreshCustomerVisiblePaymentStatuses } from "@/lib/customer-payment-status";
 import { readCustomerSessionFromCookieHeader } from "@/lib/customer-session";
-import { readOrders } from "@/lib/orders";
+import { readOrdersForCustomerSession } from "@/lib/orders";
 import { refreshMissingPancakeTracking } from "@/lib/pancake/tracking-refresh";
 
 type CustomerIdentity = {
@@ -42,7 +42,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ orders: [] }, { headers: { "Cache-Control": "no-store, max-age=0" } });
   }
 
-  const orders = await readOrders();
+  const orders = await readOrdersForCustomerSession({
+    knownCodes: Array.from(knownCodes),
+    deviceId
+  });
   const matched = orders.filter((order) => {
     if (deviceId && order.customerDeviceId === deviceId && order.customerDeviceBoundAt) return true;
     if (!knownCodes.has(order.code.toUpperCase())) return false;

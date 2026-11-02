@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
-import { readOrders } from "@/lib/orders";
+import { readOrders, readOrdersByCodes } from "@/lib/orders";
 import { refreshMissingPancakeTracking } from "@/lib/pancake/tracking-refresh";
 import { refreshCustomerVisiblePaymentStatuses } from "@/lib/customer-payment-status";
 
 export async function GET(request: Request) {
-  const orders = await readOrders();
   const url = new URL(request.url);
   const codes = (url.searchParams.get("codes") || "")
     .split(",")
-    .map((code) => code.trim())
+    .map((code) => code.trim().toUpperCase())
     .filter(Boolean)
     .slice(0, 100);
+  const orders = codes.length ? await readOrdersByCodes(codes) : await readOrders();
 
   if (codes.length) {
     const allowed = new Set(codes);

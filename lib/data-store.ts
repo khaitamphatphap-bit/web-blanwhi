@@ -627,6 +627,10 @@ async function ensureDatabaseSchema() {
         on blanwhi_keyed_store ((item_value ->> 'checkoutRequestId'))
         where namespace = 'order-records';
 
+        create index if not exists blanwhi_order_customer_device_idx
+        on blanwhi_keyed_store ((item_value ->> 'customerDeviceId'))
+        where namespace = 'order-records';
+
         create table if not exists blanwhi_backup_outbox (
           namespace text not null,
           item_key text not null,
@@ -1058,6 +1062,24 @@ export async function readAuthoritativeJsonStore<T>(filename: string): Promise<T
   throw lastError instanceof Error ? lastError : new Error("DATABASE_STORE_UNAVAILABLE");
 }
 
+export async function readJsonStoreVersionDatabaseStatus(filename: string): Promise<{ ok: boolean; updatedAt: string }> {
+  if (!hasDatabase()) return { ok: false, updatedAt: "" };
+  try {
+    await ensureDatabaseSchema();
+    const pool = await getPool();
+    if (!pool) return { ok: false, updatedAt: "" };
+    const result = await pool.query(
+      "select updated_at from blanwhi_store where store_key = $1 limit 1",
+      [toStoreKey(filename)]
+    );
+    const updatedAt = result.rows[0]?.updated_at;
+    return { ok: Boolean(updatedAt), updatedAt: updatedAt ? new Date(String(updatedAt)).toISOString() : "" };
+  } catch (error) {
+    warnBlobFallback(`read database store version ${filename}`, error);
+    return { ok: false, updatedAt: "" };
+  }
+}
+
 export async function readJsonStoreFallbackStores<T>(filename: string, fallback: T): Promise<T> {
   if (hasR2Store() && filename === "site-content.json") {
     try {
@@ -1141,6 +1163,63 @@ export async function readKeyedJsonRecordDatabaseStatus<T>(namespace: string, it
   } catch (error) {
     warnBlobFallback(`read database keyed record ${namespace}/${itemKey}`, error);
     return { ok: false, record: null };
+  }
+}
+
+export async function readKeyedJsonRecordsDatabaseStatus<T>(
+  namespace: string,
+  itemKeys: string[]
+): Promise<{ ok: boolean; records: Record<string, T> }> {
+  if (!hasDatabase()) return { ok: false, records: {} };
+  const keys = Array.from(new Set(itemKeys.map((key) => String(key || "").trim()).filter(Boolean))).slice(0, 500);
+  if (!keys.length) return { ok: true, records: {} };
+  try {
+    await ensureDatabaseSchema();
+    const pool = await getPool();
+    if (!pool) return { ok: false, records: {} };
+    const result = await pool.query(
+      "select item_key, item_value from blanwhi_keyed_store where namespace = $1 and item_key = any($2::text[])",
+      [namespace, keys]
+    );
+    return {
+      ok: true,
+      records: Object.fromEntries(result.rows.map((row) => [String(row.item_key), row.item_value as T])) as Record<string, T>
+    };
+  } catch (error) {
+    warnBlobFallback(`read selected database keyed records ${namespace}`, error);
+    return { ok: false, records: {} };
+  }
+}
+
+export async function findKeyedJsonRecordsByFieldDatabaseStatus<T>(
+  namespace: string,
+  field: string,
+  value: string,
+  limit = 500
+): Promise<{ ok: boolean; records: Record<string, T> }> {
+  if (!hasDatabase()) return { ok: false, records: {} };
+  const normalizedValue = String(value || "").trim();
+  if (!normalizedValue) return { ok: true, records: {} };
+  try {
+    await ensureDatabaseSchema();
+    const pool = await getPool();
+    if (!pool) return { ok: false, records: {} };
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const result = await pool.query(
+      `select item_key, item_value
+       from blanwhi_keyed_store
+       where namespace = $1 and item_value ->> $2 = $3
+       order by updated_at desc
+       limit $4`,
+      [namespace, field, normalizedValue, safeLimit]
+    );
+    return {
+      ok: true,
+      records: Object.fromEntries(result.rows.map((row) => [String(row.item_key), row.item_value as T])) as Record<string, T>
+    };
+  } catch (error) {
+    warnBlobFallback(`find database keyed records ${namespace}/${field}`, error);
+    return { ok: false, records: {} };
   }
 }
 

@@ -2330,7 +2330,7 @@
       async function refreshInventoryWhenChanged() {
         if (document.visibilityState !== "visible") return;
         try {
-          const response = await fetch(`${paymentApiBase}/api/inventory/availability?summary=true&t=${Date.now()}`, { cache: "no-store" });
+          const response = await fetch(`${paymentApiBase}/api/inventory/availability?summary=true`);
           if (!response.ok) return;
           const result = await response.json();
           const latestVersion = String(result.inventoryVersion || "");
@@ -2339,7 +2339,7 @@
           console.warn("Không kiểm tra được phiên bản tồn kho", error);
         }
       }
-      window.setInterval(refreshInventoryWhenChanged, 5000);
+      window.setInterval(refreshInventoryWhenChanged, 60000);
 
       const cartCount = () => cart.reduce((sum, item) => sum + item.qty, 0);
       const subtotal = () => cart.reduce((sum, item) => sum + item.amount * item.qty, 0);
@@ -3329,7 +3329,7 @@
             card?.scrollIntoView({ block: "start" });
           });
         }
-        void syncCustomerOrderStatuses().then(() => {
+        void requestCustomerOrderStatusSync().then(() => {
           if (ordersDrawer.classList.contains("open")) renderOrders();
         });
       }
@@ -4165,6 +4165,18 @@
         } finally {
           cancellingOrderCodes.delete(code);
           renderOrders();
+        }
+      }
+
+      let customerOrderStatusRequest = null;
+      async function requestCustomerOrderStatusSync() {
+        if (customerOrderStatusRequest) return customerOrderStatusRequest;
+        const request = syncCustomerOrderStatuses();
+        customerOrderStatusRequest = request;
+        try {
+          return await request;
+        } finally {
+          if (customerOrderStatusRequest === request) customerOrderStatusRequest = null;
         }
       }
 
@@ -5705,7 +5717,7 @@
       renderCart();
       renderShippingMethod();
       void restoreCartDraft();
-      syncCustomerOrderStatuses().then(renderOrders);
+      requestCustomerOrderStatusSync().then(renderOrders);
       const initialParams = new URLSearchParams(window.location.search);
       if (window.location.hash === "#orders" || initialParams.has("orderCode") || initialParams.get("orders") === "1") {
         window.setTimeout(() => {
@@ -5720,9 +5732,10 @@
         }, 350);
       }
       setInterval(() => {
+        if (document.visibilityState !== "visible") return;
         if (!ordersDrawer.classList.contains("open")) return;
-        syncCustomerOrderStatuses().then(renderOrders);
-      }, 10000);
+        requestCustomerOrderStatusSync().then(renderOrders);
+      }, 60000);
     </script>
   </body>
 </html>

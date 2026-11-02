@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { readJsonStoreVersionDatabaseStatus } from "@/lib/data-store";
 import { ExceptionHandler } from "@/lib/pancake/exception-handler";
 import { InventoryService } from "@/lib/pancake/inventory-service";
 
@@ -9,11 +10,23 @@ export async function GET(request: Request) {
   const summary = url.searchParams.get("summary") === "true";
   try {
     const service = new InventoryService();
+    const versionState = await readJsonStoreVersionDatabaseStatus("site-content.json");
+    if (summary && versionState.ok) {
+      return NextResponse.json({
+        configured: service.configured(),
+        inventoryVersion: createHash("sha1").update(versionState.updatedAt).digest("hex"),
+        syncedAt: versionState.updatedAt
+      }, {
+        headers: { "Cache-Control": "public, max-age=0, s-maxage=60, stale-while-revalidate=30" }
+      });
+    }
     // Tồn admin website là nguồn duy nhất cho checkout. Pancake quản lý tồn
     // riêng và chỉ nhận đúng SKU trong payload đơn của shop đang được chọn.
     const items = await service.availability(productId, false);
     const inventoryVersion = createHash("sha1")
-      .update(items.map((item) => `${item.productId}:${item.key}:${item.publishQuantity}`).join("|"))
+      .update(versionState.ok
+        ? versionState.updatedAt
+        : items.map((item) => `${item.productId}:${item.key}:${item.publishQuantity}`).join("|"))
       .digest("hex");
     return NextResponse.json({
       configured: service.configured(),

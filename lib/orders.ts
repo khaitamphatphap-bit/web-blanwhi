@@ -1,5 +1,6 @@
 import {
   hasDatabase,
+  findKeyedJsonRecordsByFieldDatabaseStatus,
   findKeyedJsonRecordByFieldDatabaseStatus,
   readJsonStore,
   readJsonStoreFallbackStores,
@@ -7,6 +8,7 @@ import {
   readKeyedJsonStoreDatabaseBackups,
   readKeyedJsonStoreDatabase,
   readKeyedJsonRecordDatabaseStatus,
+  readKeyedJsonRecordsDatabaseStatus,
   readKeyedJsonStoreDatabaseStatus,
   readKeyedJsonStoreFallbackStores,
   withDataStoreLock,
@@ -152,6 +154,51 @@ export async function readOrders(): Promise<ShopOrder[]> {
     ...orders,
     ...Object.values(orderRecords)
   ], deletedOrderKeys(deleted)).map(normalizeOrder);
+}
+
+export async function readOrdersByCodes(codes: string[]): Promise<ShopOrder[]> {
+  const normalizedCodes = Array.from(new Set(codes.map(orderRecordKey).filter(Boolean))).slice(0, 500);
+  if (!normalizedCodes.length) return [];
+  const allowed = new Set(normalizedCodes);
+
+  if (hasDatabase()) {
+    const [databaseState, deleted] = await Promise.all([
+      readKeyedJsonRecordsDatabaseStatus<ShopOrder>(orderRecordsStore, normalizedCodes),
+      readDeletedOrderRecords()
+    ]);
+    if (databaseState.ok) {
+      return compactOrders(Object.values(databaseState.records), deletedOrderKeys(deleted)).map(normalizeOrder);
+    }
+  }
+
+  return (await readOrders()).filter((order) => allowed.has(orderRecordKey(order.code)));
+}
+
+export async function readOrdersForCustomerSession(input: {
+  knownCodes: string[];
+  deviceId?: string;
+}): Promise<ShopOrder[]> {
+  const knownCodes = Array.from(new Set(input.knownCodes.map(orderRecordKey).filter(Boolean))).slice(0, 500);
+  const deviceId = String(input.deviceId || "").trim().slice(0, 100);
+
+  if (hasDatabase()) {
+    const [codeState, deviceState, deleted] = await Promise.all([
+      readKeyedJsonRecordsDatabaseStatus<ShopOrder>(orderRecordsStore, knownCodes),
+      findKeyedJsonRecordsByFieldDatabaseStatus<ShopOrder>(orderRecordsStore, "customerDeviceId", deviceId, 500),
+      readDeletedOrderRecords()
+    ]);
+    if (codeState.ok && deviceState.ok) {
+      return compactOrders(
+        [...Object.values(codeState.records), ...Object.values(deviceState.records)],
+        deletedOrderKeys(deleted)
+      ).map(normalizeOrder);
+    }
+  }
+
+  const allowed = new Set(knownCodes);
+  return (await readOrders()).filter((order) =>
+    allowed.has(orderRecordKey(order.code)) || Boolean(deviceId && order.customerDeviceId === deviceId)
+  );
 }
 
 export async function writeOrders(orders: ShopOrder[]) {
