@@ -552,9 +552,9 @@ export class OrderSyncService {
     return this.create(order, false);
   }
 
-  async reconcileCancellations(options: { limit?: number } = {}) {
+  async reconcileCancellations(options: { limit?: number; localOrders?: ShopOrder[] } = {}) {
     const limit = Math.max(1, Math.min(100, Math.floor(options.limit || 20)));
-    const candidates = (await readOrders())
+    const candidates = (options.localOrders || await readOrders())
       .filter((order) => this.owns(order)
         && order.status === "cancelled"
         && order.pancakeStatus !== "cancelled"
@@ -657,9 +657,9 @@ export class OrderSyncService {
     return updated;
   }
 
-  async pollStatuses(options: { detailLimit?: number } = {}) {
-    const remote = remoteRecords(await this.pancake.allOrders());
-    const localOrders = (await readOrders()).filter((order) => this.owns(order));
+  async pollStatuses(options: { detailLimit?: number; remotePageLimit?: number; localOrders?: ShopOrder[] } = {}) {
+    const remote = remoteRecords(await this.pancake.allOrders(options.remotePageLimit));
+    const localOrders = (options.localOrders || await readOrders()).filter((order) => this.owns(order));
     const localByCode = new Map<string, ShopOrder>();
     const localByPancakeId = new Map<string, ShopOrder>();
     for (const order of localOrders) {

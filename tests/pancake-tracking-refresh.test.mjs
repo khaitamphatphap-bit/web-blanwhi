@@ -142,7 +142,7 @@ test("webhook, trang khách và cron đều nối vào đồng bộ tracking chu
   const orders = await readFile(new URL("../app/api/orders/route.ts", import.meta.url), "utf8");
   const customer = await readFile(new URL("../app/api/orders/customer/route.ts", import.meta.url), "utf8");
   const lookup = await readFile(new URL("../app/api/orders/lookup/route.ts", import.meta.url), "utf8");
-  const cron = await readFile(new URL("../app/api/admin/orders/shipping-sync/route.ts", import.meta.url), "utf8");
+  const cron = await readFile(new URL("../app/api/admin/pancake/poll/route.ts", import.meta.url), "utf8");
   assert.match(webhook, /after[\s\S]*refreshMissingPancakeTracking/);
   assert.match(orders, /refreshMissingPancakeTracking/);
   assert.match(customer, /refreshMissingPancakeTracking/);

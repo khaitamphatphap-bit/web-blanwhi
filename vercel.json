@@ -2,12 +2,8 @@
   "installCommand": "pnpm install --no-frozen-lockfile",
   "crons": [
     {
-      "path": "/api/admin/orders/shipping-sync",
-      "schedule": "1-59/5 * * * *"
-    },
-    {
       "path": "/api/admin/pancake/poll",
-      "schedule": "3-59/5 * * * *"
+      "schedule": "*/10 * * * *"
     }
   ]
 }

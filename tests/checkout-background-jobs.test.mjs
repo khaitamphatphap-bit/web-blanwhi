@@ -74,10 +74,11 @@ test("worker loại bỏ tác vụ mồ côi chỉ sau khi database chính xác 
   assert.doesNotMatch(orders, /const \[orderState, deletedState\] = await Promise\.all/);
 });
 
-test("hai cron nặng vẫn chạy mỗi 5 phút nhưng không tranh database cùng phút", () => {
+test("chỉ một cron bảo trì chạy mỗi 10 phút", () => {
   const schedules = Object.fromEntries(vercelConfig.crons.map((cron) => [cron.path, cron.schedule]));
-  assert.equal(schedules["/api/admin/orders/shipping-sync"], "1-59/5 * * * *");
-  assert.equal(schedules["/api/admin/pancake/poll"], "3-59/5 * * * *");
+  assert.equal(vercelConfig.crons.length, 1);
+  assert.equal(schedules["/api/admin/pancake/poll"], "*/10 * * * *");
+  assert.equal(schedules["/api/admin/orders/shipping-sync"], undefined);
 });
 
 test("cron chỉ tuần tự hóa các thao tác có thể ghi database", () => {
@@ -91,6 +92,13 @@ test("cron chỉ tuần tự hóa các thao tác có thể ghi database", () => 
   assert.match(pollCron, /const runStep = async/);
   assert.match(pollCron, /retryScheduled: errors\.length > 0/);
   assert.match(pollCron, /pancake-orders:\$\{id\}/);
+  assert.match(pollCron, /missingPancakeOrders\(maintenanceOrders\)/);
+  assert.match(pollCron, /refreshMissingPancakeTracking\(latestOrders/);
+  assert.match(pollCron, /activeExpressOrders\(latestOrders\)/);
+  assert.match(pollCron, /\), 5\);/);
+  assert.match(pollCron, /limit: 6/);
+  assert.match(pollCron, /remotePageLimit: 2/);
+  assert.match(pollCron, /localOrders: maintenanceOrders/);
 });
 
 test("checkout và hủy trả số đo Server-Timing theo từng bước", async () => {

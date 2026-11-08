@@ -373,9 +373,10 @@ export class PancakeService {
     });
   }
 
-  async allOrders() {
+  async allOrders(maxPages = 10) {
     const combined: Record<string, unknown>[] = [];
-    for (let pageNumber = 1; pageNumber <= 10; pageNumber += 1) {
+    const pageLimit = Math.max(1, Math.min(10, Math.floor(Number(maxPages) || 10)));
+    for (let pageNumber = 1; pageNumber <= pageLimit; pageNumber += 1) {
       const page = records(await this.orders("", pageNumber));
       combined.push(...page);
       if (page.length < 100) break;
