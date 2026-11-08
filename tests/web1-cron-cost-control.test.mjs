@@ -8,7 +8,7 @@ const cron = await readFile(new URL("../app/api/admin/pancake/poll/route.ts", im
 test("web 1 không còn hai lịch quét database chồng nhau", () => {
   assert.deepEqual(vercelConfig.crons, [{
     path: "/api/admin/pancake/poll",
-    schedule: "*/10 * * * *"
+    schedule: "0 18 * * *"
   }]);
 });
 

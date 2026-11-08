@@ -74,10 +74,10 @@ test("worker loại bỏ tác vụ mồ côi chỉ sau khi database chính xác 
   assert.doesNotMatch(orders, /const \[orderState, deletedState\] = await Promise\.all/);
 });
 
-test("chỉ một cron bảo trì chạy mỗi 10 phút", () => {
+test("chỉ một cron bảo trì chạy mỗi ngày lúc 01:00 giờ Việt Nam", () => {
   const schedules = Object.fromEntries(vercelConfig.crons.map((cron) => [cron.path, cron.schedule]));
   assert.equal(vercelConfig.crons.length, 1);
-  assert.equal(schedules["/api/admin/pancake/poll"], "*/10 * * * *");
+  assert.equal(schedules["/api/admin/pancake/poll"], "0 18 * * *");
   assert.equal(schedules["/api/admin/orders/shipping-sync"], undefined);
 });
 

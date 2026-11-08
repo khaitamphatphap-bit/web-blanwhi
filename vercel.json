@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/admin/pancake/poll",
-      "schedule": "*/10 * * * *"
+      "schedule": "0 18 * * *"
     }
   ]
 }
