@@ -188,6 +188,7 @@ export function OrdersAdmin({
   const [storageHealthBusy, setStorageHealthBusy] = useState(false);
   const orderListRef = useRef<HTMLElement | null>(null);
   const shippingSyncInFlight = useRef(false);
+  const maintenanceInFlight = useRef(false);
   const adminReconciliationInFlight = useRef(false);
   const ordersRef = useRef(orders);
   const filteredOrders = useMemo(() => {
@@ -433,6 +434,33 @@ export function OrdersAdmin({
     }
   }
 
+  async function runMaintenanceNow() {
+    if (maintenanceInFlight.current) return;
+    maintenanceInFlight.current = true;
+    setBusyCode("maintenance");
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/pancake/poll", {
+        method: "POST",
+        headers: { "X-BLANWHI-Admin-Action": "reconcile-now" }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Không chạy được đối soát.");
+      const completed = Number(data.queue?.completed || 0);
+      const remaining = Math.max(0, Number(data.queue?.remaining || 0));
+      const restored = Number(data.restoredOrders || 0);
+      const tracking = Number(data.trackingUpdated || 0);
+      const errors = Array.isArray(data.errors) ? data.errors.length : 0;
+      await Promise.all([refreshOrders(), refreshStorageHealth()]);
+      setMessage(`Đối soát hoàn tất: ${completed} tác vụ đã xử lý, ${remaining} tác vụ còn chờ, phục hồi ${restored} đơn Pancake, cập nhật ${tracking} mã vận đơn, ${errors} lỗi.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Không chạy được đối soát.");
+    } finally {
+      maintenanceInFlight.current = false;
+      setBusyCode("");
+    }
+  }
+
   async function cancelOrder(order: ShopOrder) {
     if (!window.confirm(`Bạn có chắc chắn muốn hủy đơn ${shortOrderCode(order.code)} không?`)) return;
     setBusyCode(`${order.code}-cancel`);
@@ -555,6 +583,7 @@ export function OrdersAdmin({
         <div className="flex flex-wrap gap-2">
           <Link href="/admin/zalopay-refund" className="h-10 border border-neutral-300 px-4 pt-2 text-xs uppercase">Hoàn tiền ZaloPay thất lạc</Link>
           <Link href="/admin/site" className="h-10 border border-neutral-300 px-4 pt-2 text-xs uppercase">Admin website</Link>
+          <button onClick={runMaintenanceNow} disabled={busyCode === "maintenance"} className="h-10 border border-black bg-black px-4 text-xs uppercase text-white disabled:opacity-50">{busyCode === "maintenance" ? "Đang đối soát..." : "Chạy đối soát ngay"}</button>
           <button onClick={() => updateAllShipping()} disabled={busyCode === "all-shipping"} className="h-10 border border-black bg-black px-4 text-xs uppercase text-white disabled:opacity-50">Cập nhật tất cả VC</button>
           <button onClick={() => refreshOrders()} className="h-10 border border-black px-4 text-xs uppercase">Tải lại đơn</button>
         </div>

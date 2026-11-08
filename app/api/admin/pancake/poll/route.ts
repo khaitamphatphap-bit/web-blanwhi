@@ -43,10 +43,7 @@ function activeExpressOrders(orders: ShopOrder[]) {
   )), 5);
 }
 
-export async function GET(request: Request) {
-  const auth = request.headers.get("authorization") || "";
-  const secret = process.env.CRON_SECRET || "";
-  if (secret && auth !== `Bearer ${secret}`) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+async function runMaintenance(request: Request, source: "cron" | "admin") {
   try {
     const errors: Array<{ step: string; message: string }> = [];
     const runStep = async <T>(step: string, action: () => Promise<T>, fallback: T): Promise<T> => {
@@ -55,7 +52,7 @@ export async function GET(request: Request) {
       } catch (error) {
         const message = ExceptionHandler.message(error);
         errors.push({ step, message });
-        console.error(`[BLANWHI cron] ${step}: ${message}`);
+        console.error(`[BLANWHI maintenance:${source}] ${step}: ${message}`);
         return fallback;
       }
     };
@@ -107,7 +104,7 @@ export async function GET(request: Request) {
       limit: 6,
       timeoutMs: 6000,
       rotate: true,
-      source: "Cron bảo trì"
+      source: source === "admin" ? "Admin đối soát thủ công" : "Cron bảo trì"
     }), latestOrders);
     const trackingUpdated = trackingRefreshed.filter((order) => order.trackingCode && order.trackingCode !== beforeTracking.get(order.code)).length;
 
@@ -122,6 +119,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       ok: errors.length === 0,
+      source,
       retryScheduled: errors.length > 0,
       errors,
       paymentReservations,
@@ -140,4 +138,18 @@ export async function GET(request: Request) {
     const normalized = ExceptionHandler.normalize(error);
     return NextResponse.json({ error: normalized.message, code: normalized.code }, { status: normalized.status });
   }
+}
+
+export async function GET(request: Request) {
+  const auth = request.headers.get("authorization") || "";
+  const secret = process.env.CRON_SECRET || "";
+  if (secret && auth !== `Bearer ${secret}`) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return runMaintenance(request, "cron");
+}
+
+export async function POST(request: Request) {
+  if (request.headers.get("x-blanwhi-admin-action") !== "reconcile-now") {
+    return NextResponse.json({ error: "Admin action header required" }, { status: 403 });
+  }
+  return runMaintenance(request, "admin");
 }
