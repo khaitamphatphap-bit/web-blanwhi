@@ -2002,7 +2002,7 @@
         if (siteContentLoading) return;
         siteContentLoading = true;
         try {
-          const response = await fetch(`${paymentApiBase}/api/site?t=${Date.now()}`, { cache: "no-store" });
+          const response = await fetch(`${paymentApiBase}/api/site`);
           if (!response.ok) throw new Error(`Không tải được nội dung (${response.status})`);
           const content = await response.json();
           const signature = JSON.stringify(content);

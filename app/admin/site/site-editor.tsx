@@ -80,7 +80,7 @@ export function SiteEditor() {
   async function loadContent() {
     setLoadError("");
     try {
-      const response = await fetch("/api/site", { cache: "no-store" });
+      const response = await fetch("/api/admin/site", { cache: "no-store" });
       if (!response.ok) throw new Error(`Không tải được dữ liệu website (lỗi ${response.status}).`);
       const data = await response.json() as SiteContent;
       setContent(data);
