@@ -1,5 +1,6 @@
 import {
   hasDatabase,
+  findStoredOrdersByPancakeId,
   findKeyedJsonRecordsByFieldDatabaseStatus,
   findKeyedJsonRecordByFieldDatabaseStatus,
   readJsonStore,
@@ -18,7 +19,7 @@ import {
 } from "@/lib/data-store";
 import { OrderStatus, PaymentMethod, ShopOrder } from "@/lib/types";
 import { shortOrderCode } from "@/lib/order-code";
-import { mergeOrderPatch } from "@/lib/order-state";
+import { mergeOrderPatch, samePancakeOrderState } from "@/lib/order-state";
 import { isLegacyAutoCancelledZaloPayOrder } from "@/lib/zalopay-reservation-policy";
 
 const paymentMethods = new Set<PaymentMethod>(["cod", "bank_transfer", "vnpay", "onepay", "alepay", "momo", "zalopay"]);
@@ -307,6 +308,14 @@ export async function findOrderByCodeForBackground(code: string) {
   return findOrderByCode(normalized);
 }
 
+export async function readOrdersByPancakeId(remoteId: string): Promise<ShopOrder[]> {
+  if (!hasDatabase()) return readOrders();
+  const candidates = await findStoredOrdersByPancakeId<ShopOrder>(remoteId);
+  if (!candidates.length) return [];
+  const deleted = await readDeletedOrderRecords();
+  return compactOrders(candidates, deletedOrderKeys(deleted)).map(normalizeOrder);
+}
+
 export async function updateOrderStatus(
   code: string,
   status: OrderStatus,
@@ -332,7 +341,11 @@ export async function updateOrderStatus(
   });
 }
 
-export async function updateOrder(code: string, patch: Partial<ShopOrder>): Promise<ShopOrder | null> {
+export async function updateOrder(
+  code: string,
+  patch: Partial<ShopOrder>,
+  options: { onUnchangedPancakeState?: () => void } = {}
+): Promise<ShopOrder | null> {
   return withDataStoreLock(`order-update:${orderRecordKey(code)}`, async () => {
     if (hasDatabase()) {
       const recordKey = orderRecordKey(code);
@@ -351,7 +364,12 @@ export async function updateOrder(code: string, patch: Partial<ShopOrder>): Prom
       if (orderState.record) {
         // A stale Pancake poll must never restore packing/shipping after the
         // customer cancellation has already been committed.
-        const updated = mergeOrderPatch(normalizeOrder(orderState.record), patch);
+        const current = normalizeOrder(orderState.record);
+        const updated = mergeOrderPatch(current, patch);
+        if (options.onUnchangedPancakeState && samePancakeOrderState(current, updated)) {
+          options.onUnchangedPancakeState();
+          return current;
+        }
         await writeKeyedJsonRecord(orderRecordsStore, recordKey, updated);
         return updated;
       }

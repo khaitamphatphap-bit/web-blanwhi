@@ -1,4 +1,4 @@
-import { findOrderByCode, readOrders, updateOrder } from "@/lib/orders";
+import { findOrderByCode, readOrders, readOrdersByPancakeId, updateOrder } from "@/lib/orders";
 import { canCreatePancakeOrder } from "@/lib/order-readiness";
 import { ExceptionHandler } from "@/lib/pancake/exception-handler";
 import { PancakeIntegrationError } from "@/lib/pancake/exception-handler";
@@ -629,7 +629,7 @@ export class OrderSyncService {
     let order = matchedOrder || (code ? await findOrderByCode(code) : null);
     if (!order) {
       const remoteId = externalId(payload).trim().toUpperCase();
-      if (remoteId) order = (await readOrders()).find((candidate) => this.owns(candidate)
+      if (remoteId) order = (await readOrdersByPancakeId(remoteId)).find((candidate) => this.owns(candidate)
         && pancakeOrderId(candidate).trim().toUpperCase() === remoteId) || null;
     }
     if (!order && !code) throw new PancakeIntegrationError("Dữ liệu Pancake thiếu mã đơn website hoặc Pancake Order ID.", "REMOTE_ORDER_CODE_MISSING", 400);
@@ -643,6 +643,7 @@ export class OrderSyncService {
     if (mapped.release && order.inventoryReservationApplied && !order.inventoryReservationReleased) {
       await new InventoryService().releaseOrder(order);
     }
+    let unchanged = false;
     const updated = await updateOrder(order.code, {
       ...(mapped.status === "cancelled" && order.status !== "cancelled" ? { status: "cancelled" as const } : {}),
       ...(synchronizedShippingStatus && !preserveCancellation && order.deliveryType !== "express" ? { shippingStatus: synchronizedShippingStatus } : {}),
@@ -652,8 +653,10 @@ export class OrderSyncService {
         : {}),
       inventoryReservationReleased: Boolean(order.inventoryReservationReleased || mapped.release),
       externalSync: { ...order.externalSync, pancake: `Pancake: ${pancakeStatus || "đã cập nhật"}`, lastSyncedAt: new Date().toISOString() }
-    });
-    await PancakeLogger.write("info", "order.status", `Đã nhận trạng thái ${pancakeStatus || "không rõ"}.`, order.code);
+    }, { onUnchangedPancakeState: () => { unchanged = true; } });
+    if (!unchanged) {
+      await PancakeLogger.write("info", "order.status", `Đã nhận trạng thái ${pancakeStatus || "không rõ"}.`, order.code);
+    }
     return updated;
   }
 

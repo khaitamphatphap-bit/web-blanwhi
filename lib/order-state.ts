@@ -1,4 +1,5 @@
 import type { OrderItem, ShopOrder } from "./types";
+import { isDeepStrictEqual } from "node:util";
 import { isProvisionalPancakeTrackingReference } from "./pancake/tracking.ts";
 
 function sameOrderItem(left: OrderItem, right: OrderItem) {
@@ -66,4 +67,14 @@ export function carrierHasAcceptedCustomerOrder(order: Pick<ShopOrder, "shipping
   return shippingStatus === "ready_to_ship"
     && Boolean(String(order.trackingCode || "").trim())
     && !provisionalReference;
+}
+
+export function samePancakeOrderState(current: ShopOrder, updated: ShopOrder) {
+  // Compare the stored JSON representation: missing and undefined fields are equivalent.
+  const withoutTimestamps = (order: ShopOrder) => JSON.parse(JSON.stringify({
+    ...order,
+    updatedAt: undefined,
+    externalSync: { ...order.externalSync, lastSyncedAt: undefined }
+  }));
+  return isDeepStrictEqual(withoutTimestamps(current), withoutTimestamps(updated));
 }

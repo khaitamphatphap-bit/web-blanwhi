@@ -1223,6 +1223,20 @@ export async function findKeyedJsonRecordsByFieldDatabaseStatus<T>(
   }
 }
 
+export async function findStoredOrdersByPancakeId<T>(remoteId: string): Promise<T[]> {
+  await ensureDatabaseSchema();
+  const pool = await getPool();
+  if (!pool) throw new Error("Order database unavailable.");
+  const result = await pool.query(
+    `select item_value
+     from blanwhi_keyed_store
+     where namespace = 'order-records'
+       and upper(btrim(item_value ->> 'pancakeOrderId')) = $1`,
+    [remoteId]
+  );
+  return result.rows.map((row) => row.item_value as T);
+}
+
 export async function findKeyedJsonRecordByFieldDatabaseStatus<T>(
   namespace: string,
   field: string,
