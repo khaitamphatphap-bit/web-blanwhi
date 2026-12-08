@@ -7,6 +7,7 @@ import type { IntegrationConfig, ShippingProvider } from "@/lib/integrations";
 import { money } from "@/lib/pricing";
 import type { PaymentOrphan } from "@/lib/payment-orphans";
 import { adminPaymentLabel, paginateAdminOrders, type AdminShopOrder } from "@/lib/admin-order-view";
+import { ADMIN_ACTIVITY_EVENTS, isAdminAutoSyncActive } from "@/lib/admin-activity";
 import type { ShippingStatus, ShopOrder } from "@/lib/types";
 
 const adminPageSize = 50;
@@ -179,6 +180,9 @@ export function OrdersAdmin({
   const [autoSyncText, setAutoSyncText] = useState("Tự động cập nhật nền đang bật");
   const [isBackgroundRefreshing, setIsBackgroundRefreshing] = useState(false);
   const [lastBackgroundRefresh, setLastBackgroundRefresh] = useState<Date | null>(null);
+  const [autoSyncPaused, setAutoSyncPaused] = useState(false);
+  const lastActivityAtRef = useRef(Date.now());
+  const autoSyncPausedRef = useRef(false);
   const [stageFilter, setStageFilter] = useState<OrderStage | "all">("all");
   const [orderSearch, setOrderSearch] = useState("");
   const [selectedOrderCodes, setSelectedOrderCodes] = useState<string[]>([]);
@@ -536,21 +540,58 @@ export function OrdersAdmin({
   }, [orderSearch]);
 
   useEffect(() => {
-    updateAllShipping(true, true).catch(() => undefined);
-    reconcileAdminData().catch(() => undefined);
+    // Same catch-up as opening the page: resend eligible orders still missing in
+    // Pancake, pull POS statuses, reload orders, then reconcile.
+    const runEntrySync = () => {
+      updateAllShipping(true, true).catch(() => undefined);
+      reconcileAdminData().catch(() => undefined);
+    };
+    // Pause admin-only timers when nobody uses the page so Neon can scale to
+    // zero. Order, payment, webhook, queue and cron paths do not use them.
+    const autoSyncActive = () => {
+      const active = isAdminAutoSyncActive({
+        now: Date.now(),
+        lastActivityAt: lastActivityAtRef.current,
+        visibilityState: document.visibilityState
+      });
+      if (!active && !autoSyncPausedRef.current) {
+        autoSyncPausedRef.current = true;
+        setAutoSyncPaused(true);
+      }
+      return active;
+    };
+    const markActivity = () => {
+      lastActivityAtRef.current = Date.now();
+      if (!autoSyncPausedRef.current || document.visibilityState === "hidden") return;
+      autoSyncPausedRef.current = false;
+      setAutoSyncPaused(false);
+      runEntrySync();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") markActivity();
+    };
+    runEntrySync();
+    for (const eventName of ADMIN_ACTIVITY_EVENTS) {
+      window.addEventListener(eventName, markActivity, { capture: true, passive: true });
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
     const refreshTimer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
+      if (!autoSyncActive()) return;
       refreshOrders({ silent: true }).catch(() => undefined);
     }, 30000);
     const shippingTimer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
+      if (!autoSyncActive()) return;
       updateAllShipping(true).catch(() => undefined);
     }, 60000);
     const reconciliationTimer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
+      if (!autoSyncActive()) return;
       reconcileAdminData().catch(() => undefined);
     }, 30000);
     return () => {
+      for (const eventName of ADMIN_ACTIVITY_EVENTS) {
+        window.removeEventListener(eventName, markActivity, { capture: true });
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.clearInterval(refreshTimer);
       window.clearInterval(shippingTimer);
       window.clearInterval(reconciliationTimer);
@@ -618,8 +659,13 @@ export function OrdersAdmin({
           <p className="mt-3 text-xs">Các dòng này là biên nhận bảo vệ khi ZaloPay báo thanh toán thành công nhưng website không ghép được vào đơn. Cần đối chiếu ZaloPay/Pancake hoặc liên hệ khách để lấy địa chỉ nếu đơn gốc đã mất.</p>
         </section>
       )}
+      {autoSyncPaused && (
+        <p className="mt-4 border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+          Đã tạm dừng tự cập nhật vì 5 phút không có thao tác (giúp giảm chi phí database). Di chuột, cuộn hoặc bấm phím để cập nhật ngay và bật lại. Đơn mới, thanh toán, webhook Pancake và đối soát hằng đêm vẫn chạy bình thường.
+        </p>
+      )}
       <p className="mt-4 border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-        {autoSyncText}. Dữ liệu quản trị được tải lại mỗi 30 giây và đối soát nền; trang không reload, không tự cuộn và không đóng đơn đang mở.
+        {autoSyncText}. Dữ liệu quản trị được tải lại mỗi 30 giây khi đang có người thao tác và đối soát nền; tự tạm dừng sau 5 phút không thao tác; trang không reload, không tự cuộn và không đóng đơn đang mở.
         {lastBackgroundRefresh && <span> Lần cập nhật gần nhất: {lastBackgroundRefresh.toLocaleTimeString("vi-VN")}.</span>}
         {isBackgroundRefreshing && <span> Đang kiểm tra dữ liệu mới...</span>}
       </p>
