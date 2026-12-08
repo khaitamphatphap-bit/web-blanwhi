@@ -1,22 +1,12 @@
 import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/api-errors";
 import { createJsonStoreBackup, getStoreHealthReport } from "@/lib/data-store";
-import { readOrders } from "@/lib/orders";
+import { readOrders, readOrderStorageSummary } from "@/lib/orders";
 
 export async function GET() {
   try {
-    const [health, orders] = await Promise.all([getStoreHealthReport(), readOrders()]);
-    return NextResponse.json({
-      ...health,
-      orders: {
-        count: orders.length,
-        lastCreatedAt: orders[0]?.createdAt || "",
-        lastUpdatedAt: orders
-          .map((order) => order.updatedAt || order.createdAt)
-          .filter(Boolean)
-          .sort((left, right) => String(right).localeCompare(String(left)))[0] || ""
-      }
-    }, {
+    const [health, orders] = await Promise.all([getStoreHealthReport(), readOrderStorageSummary()]);
+    return NextResponse.json({ ...health, orders }, {
       headers: { "Cache-Control": "no-store, max-age=0" }
     });
   } catch (error) {

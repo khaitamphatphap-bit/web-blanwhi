@@ -566,11 +566,6 @@ export function OrdersAdmin({
 
   useEffect(() => {
     refreshStorageHealth().catch(() => undefined);
-    const healthTimer = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      refreshStorageHealth().catch(() => undefined);
-    }, 60000);
-    return () => window.clearInterval(healthTimer);
   }, []);
 
   return (

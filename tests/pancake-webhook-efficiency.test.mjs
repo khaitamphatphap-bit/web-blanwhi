@@ -160,4 +160,38 @@ test("both webhook routes preserve orders on duplicates, tracking updates and da
   readsFail = true;
   assert.equal((await send(2, tracking)).status, 500);
   assert.equal(rows.size, 2);
+
+  const stressOrders = Number(process.env.PANCAKE_WEBHOOK_STRESS_ORDERS || 0);
+  if (!stressOrders) return;
+  assert.ok(Number.isSafeInteger(stressOrders) && stressOrders >= 2 && stressOrders <= 10000 && stressOrders % 2 === 0);
+  readsFail = false;
+  deleted.clear();
+  rows.clear();
+  writes = 0;
+  logs = 0;
+  lookups.length = 0;
+  for (let index = 0; index < stressOrders / 2; index++) {
+    const id = `SHARED-${index}`;
+    for (const shop of [1, 2]) {
+      const code = `WEB1-${shop}-${index}`;
+      rows.set(code, { ...order, code, pancakeOrderId: id, pancakeConnectionId: `shop-${shop}` });
+    }
+    for (const shop of [1, 2]) {
+      const code = `WEB1-${shop}-${index}`;
+      const trackingCode = `SPXVN${String(index * 2 + shop).padStart(12, "0")}`;
+      const event = { id, status: "packing", tracking_code: trackingCode };
+      const writeBaseline = writes;
+      assert.equal((await send(shop, event)).status, 200);
+      assert.equal((await send(shop, event)).status, 200);
+      assert.equal(writes, writeBaseline + 1);
+      assert.equal(rows.get(code).trackingCode, trackingCode);
+      assert.equal(rows.get(code).total, order.total);
+      assert.equal(rows.get(code).status, "paid");
+    }
+  }
+  assert.equal(rows.size, stressOrders);
+  assert.equal(writes, stressOrders);
+  assert.equal(logs, stressOrders);
+  assert.equal(lookups.length, stressOrders * 2);
+  console.log(`Verified ${stressOrders} orders across both webhook routes: ${writes} changes, ${stressOrders} duplicate writes skipped.`);
 });

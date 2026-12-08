@@ -1,5 +1,6 @@
 import {
   hasDatabase,
+  readStoredOrderSummary,
   findStoredOrdersByPancakeId,
   findKeyedJsonRecordsByFieldDatabaseStatus,
   findKeyedJsonRecordByFieldDatabaseStatus,
@@ -173,6 +174,25 @@ export async function readOrdersByCodes(codes: string[]): Promise<ShopOrder[]> {
   }
 
   return (await readOrders()).filter((order) => allowed.has(orderRecordKey(order.code)));
+}
+
+export async function readOrderStorageSummary() {
+  if (hasDatabase()) {
+    try {
+      return await readStoredOrderSummary();
+    } catch {
+      // Preserve the storage screen's existing recovery path if Postgres is unavailable.
+    }
+  }
+  const orders = await readOrders();
+  return {
+    count: orders.length,
+    lastCreatedAt: orders[0]?.createdAt || "",
+    lastUpdatedAt: orders
+      .map((order) => order.updatedAt || order.createdAt)
+      .filter(Boolean)
+      .sort((left, right) => String(right).localeCompare(String(left)))[0] || ""
+  };
 }
 
 export async function readOrdersForCustomerSession(input: {

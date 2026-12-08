@@ -838,7 +838,7 @@ export async function getStoreHealthReport(): Promise<StoreHealthReport> {
                from blanwhi_store_history
                group by store_key, reason
              )
-             select grouped.*,
+             select grouped.store_key, grouped.reason, grouped.rows, grouped.oldest_at, grouped.newest_at,
                     coalesce((
                       select avg(pg_column_size(sample.store_value))::bigint
                       from (
@@ -1221,6 +1221,42 @@ export async function findKeyedJsonRecordsByFieldDatabaseStatus<T>(
     warnBlobFallback(`find database keyed records ${namespace}/${field}`, error);
     return { ok: false, records: {} };
   }
+}
+
+export async function readStoredOrderSummary() {
+  await ensureDatabaseSchema();
+  const pool = await getPool();
+  if (!pool) throw new Error("Order database unavailable.");
+  const { rows } = await pool.query(
+    `with orders as (
+       select upper(trim(item_value ->> 'code')) as code,
+              nullif(item_value ->> 'createdAt', '') as created_at,
+              nullif(item_value ->> 'updatedAt', '') as updated_at
+       from blanwhi_keyed_store where namespace = 'order-records'
+     ), deleted_codes as (
+       select upper(trim(coalesce(item_value ->> 'code', ''))) as code
+       from blanwhi_keyed_store where namespace = 'deleted-order-records'
+       union
+       select upper(trim(coalesce(item_value ->> 'shortCode', '')))
+       from blanwhi_keyed_store where namespace = 'deleted-order-records'
+     ), live_orders as (
+       select distinct on (code) code, created_at, updated_at
+       from orders
+       where code <> '' and not exists (
+         select 1 from deleted_codes d
+         where d.code = orders.code
+            or d.code = regexp_replace(orders.code, '^BLW-[0-9]{2}([0-9]{12}-[A-Z0-9]{5})$', 'BLW-' || chr(92) || '1')
+       )
+       order by code, coalesce(updated_at, created_at) desc nulls last
+     )
+     select count(*)::int as count,
+            (select created_at from live_orders
+             order by coalesce(created_at, updated_at) desc nulls last limit 1) as last_created_at,
+            max(coalesce(updated_at, created_at)) as last_updated_at
+     from live_orders`
+  );
+  const row = rows[0];
+  return { count: Number(row.count), lastCreatedAt: row.last_created_at || "", lastUpdatedAt: row.last_updated_at || "" };
 }
 
 export async function findStoredOrdersByPancakeId<T>(remoteId: string): Promise<T[]> {
