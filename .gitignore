@@ -13,3 +13,7 @@ pnpm-debug.log*
 .vercel
 tsconfig.tsbuildinfo
 .next-dev*.log
+
+# Migration secrets (never commit)
+.env.migration
+docs/migration/secrets/

@@ -24,3 +24,4 @@ export function register() {
   if (previewDatabaseUrl) process.env.DATABASE_URL = previewDatabaseUrl;
   console.log(`[preview-sandbox] removed ${removed.length} env vars; database=${previewDatabaseUrl ? "VPS test copy" : "none"}`);
 }
+// redeploy 2026-12-15: preview database variable added
