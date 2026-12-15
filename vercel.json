@@ -1,9 +1,6 @@
 {
   "installCommand": "pnpm install --no-frozen-lockfile",
-  "crons": [
-    {
-      "path": "/api/admin/pancake/poll",
-      "schedule": "0 18 * * *"
-    }
+  "regions": [
+    "sin1"
   ]
 }
