@@ -81,6 +81,9 @@ const localStoreLocks = new Map<string, Promise<void>>();
 const databaseClientContext = new AsyncLocalStorage<PgClient>();
 
 const databaseEnvNames = [
+  // Self-hosted Postgres (VPS Singapore). Reverting this commit returns the
+  // site to Neon through the STORAGE_* variables below.
+  "BLANWHI_VPS_DATABASE_URL",
   "DATABASE_URL",
   "POSTGRES_URL",
   "POSTGRES_PRISMA_URL",
