@@ -1065,6 +1065,27 @@ export async function readAuthoritativeJsonStore<T>(filename: string): Promise<T
   throw lastError instanceof Error ? lastError : new Error("DATABASE_STORE_UNAVAILABLE");
 }
 
+/**
+ * For settings where a wrong value is worse than an error (for example which
+ * Pancake shop receives new orders). The fallback is used only when the row has
+ * never been saved; a failed database read throws instead of being hidden.
+ */
+export async function readCriticalJsonStore<T>(filename: string, fallback: T): Promise<T> {
+  if (!shouldUseDatabaseJsonStore(filename)) return readJsonStore<T>(filename, fallback);
+  try {
+    return await readAuthoritativeJsonStore<T>(filename);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === `DATABASE_STORE_MISSING:${toStoreKey(filename)}`) return fallback;
+    console.error(`[BLANWHI storage] critical read ${filename} failed. ${message}`);
+    throw Object.assign(new Error("Hệ thống đang bận. Vui lòng thử lại sau vài giây."), {
+      status: 503,
+      code: "CRITICAL_STORE_UNAVAILABLE",
+      cause: error
+    });
+  }
+}
+
 export async function readJsonStoreVersionDatabaseStatus(filename: string): Promise<{ ok: boolean; updatedAt: string }> {
   if (!hasDatabase()) return { ok: false, updatedAt: "" };
   try {

@@ -1,4 +1,4 @@
-import { readJsonStore, withDataStoreLock, writeJsonStore } from "@/lib/data-store";
+import { readCriticalJsonStore, withDataStoreLock, writeJsonStore } from "@/lib/data-store";
 import {
   defaultPancakeRoutingState,
   type PancakeConnectionId,
@@ -67,7 +67,7 @@ function normalizeSyncState(value: Partial<PancakeProductSyncState> | undefined,
 }
 
 export async function readPancakeRoutingState() {
-  const saved = await readJsonStore<Partial<PancakeRoutingState>>(routingStore, defaultPancakeRoutingState);
+  const saved = await readCriticalJsonStore<Partial<PancakeRoutingState>>(routingStore, defaultPancakeRoutingState);
   return {
     activeNewOrders: saved.activeNewOrders === "shop-2" ? "shop-2" : "shop-1",
     productSync: {

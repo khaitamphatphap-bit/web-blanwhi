@@ -1,4 +1,4 @@
-import { readJsonStore, withDataStoreLock, writeJsonStore } from "@/lib/data-store";
+import { readCriticalJsonStore, withDataStoreLock, writeJsonStore } from "@/lib/data-store";
 import { buildProductInventory } from "@/lib/product-inventory";
 import { readSiteContent, writePancakeProductLink, type SiteContent } from "@/lib/site-content";
 import type { OrderItem, ShopOrder } from "@/lib/types";
@@ -29,7 +29,7 @@ function linkFromRow(row: ReturnType<typeof buildProductInventory>[number]): Con
 }
 
 export async function readConnectionProductLinks(id: PancakeConnectionId, content?: SiteContent) {
-  if (id === "shop-2") return readJsonStore<Record<string, ConnectionProductLink>>(shop2Store, {});
+  if (id === "shop-2") return readCriticalJsonStore<Record<string, ConnectionProductLink>>(shop2Store, {});
   const current = content || await readSiteContent();
   return Object.fromEntries(current.products.flatMap((product) => buildProductInventory(product).map((row) => [
     connectionProductLinkKey(product.id, row.key),
