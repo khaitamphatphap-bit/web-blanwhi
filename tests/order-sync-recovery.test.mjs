@@ -59,12 +59,12 @@ async function leaseFor(store) {
   );
 }
 
-async function syncService(store, pancake) {
+async function syncService(store, pancake, releaseOrder) {
   const { OrderSyncService } = await load("@/lib/pancake/order-sync-service", {
     "@/lib/data-store": { withExclusiveLease: await leaseFor(store) },
     "@/lib/orders": store.orders,
     "@/lib/order-readiness": { canCreatePancakeOrder: () => true },
-    "@/lib/pancake/inventory-service": { InventoryService: class {} },
+    "@/lib/pancake/inventory-service": { InventoryService: class { releaseOrder(order) { return releaseOrder(order); } } },
     "@/lib/pancake/logger": { PancakeLogger: { write: async () => {} } },
     "@/lib/pancake/pancake-service": { PancakeService: class {} },
     "@/lib/pancake/connection-product-links": { applyConnectionProductLinks: async (order) => order },
@@ -192,3 +192,28 @@ test("đơn chỉ được xác nhận thanh toán khi khách xem vẫn được
   await background();
   assert.deepEqual([synced, removed], [[paidOrder.code], ["job"]]);
 });
+
+for (const [name, code, expected] of [
+  ["phân loại đã bị xoá", "PRODUCT_NOT_LINKED", { pancakeStatus: "returned", updated: 2 }],
+  ["database lỗi tạm thời", undefined, { pancakeStatus: "shipping", updated: 1 }]
+]) {
+  test(`một đơn không cộng lại được tồn kho (${name}) không chặn các đơn khác`, async () => {
+    const orders = new Map(["AAAA", "BBBB"].map((suffix, index) => [`BLW-261223000000-${suffix}`, {
+      ...paidOrder, code: `BLW-261223000000-${suffix}`, pancakeOrderId: String(index + 1), pancakeStatus: "shipping",
+      shippingStatus: "shipping", trackingCode: `SPXVN00000000000${index}`, shippingCarrier: "SPX Express", inventoryReservationApplied: true
+    }]));
+    const store = fakeStore(null);
+    store.orders.readOrders = async () => [...orders.values()];
+    store.orders.updateOrder = async (key, patch) => { orders.set(key, { ...orders.get(key), ...patch }); return orders.get(key); };
+    const service = await syncService(store, {
+      allOrders: async () => [{ id: 900, status: 1 }],
+      order: async (id) => ({ id: Number(id), status: id === "1" ? 5 : 3 })
+    }, async () => { throw Object.assign(new Error("không cộng được tồn"), { code }); });
+    const result = await service.pollStatuses({ detailLimit: 4 });
+    const [broken, healthy] = [...orders.values()];
+    assert.equal(healthy.shippingStatus, "delivered");
+    assert.equal(broken.pancakeStatus, expected.pancakeStatus);
+    assert.ok(!broken.inventoryReservationReleased);
+    assert.deepEqual([result.updated, result.detailErrors], [expected.updated, 1]);
+  });
+}

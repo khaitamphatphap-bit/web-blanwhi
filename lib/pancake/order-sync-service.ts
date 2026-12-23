@@ -734,6 +734,7 @@ export class OrderSyncService {
     const detailByRemoteId = new Map<string, Record<string, unknown>>();
     const detailFailures: string[] = [];
     const posStatusFailures: string[] = [];
+    const orderFailures: string[] = [];
     const detailBatchSize = 16;
     for (let index = 0; index < detailTargets.length; index += detailBatchSize) {
       const batch = detailTargets.slice(index, index + detailBatchSize);
@@ -797,8 +798,17 @@ export class OrderSyncService {
       );
       if (!changed) return;
       const preserveCancellation = order.status === "cancelled" && mapped.pancakeStatus !== "cancelled";
+      let stockNotRestored = "";
       if (mapped.release && order.inventoryReservationApplied && !order.inventoryReservationReleased) {
-        await new InventoryService().releaseOrder(order);
+        try {
+          await new InventoryService().releaseOrder(order);
+        } catch (error) {
+          // The variant was removed or relinked since the sale, so there is no
+          // stock row to give back to. Still record the real order status.
+          if ((error as { code?: string }).code !== "PRODUCT_NOT_LINKED") throw error;
+          stockNotRestored = ExceptionHandler.message(error);
+          orderFailures.push(`${shortOrderCode(order.code)}: chưa cộng lại tồn kho, ${stockNotRestored}`);
+        }
       }
       patches.set(order.code, {
         ...(remoteOrderId ? { pancakeOrderId: remoteOrderId } : {}),
@@ -810,7 +820,7 @@ export class OrderSyncService {
         ...(order.deliveryType !== "express" && hasShippingDetails(payload) && !preserveCancellation
           ? shippingUpdate(payload, false)
           : {}),
-        inventoryReservationReleased: Boolean(order.inventoryReservationReleased || mapped.release),
+        inventoryReservationReleased: Boolean(order.inventoryReservationReleased || (mapped.release && !stockNotRestored)),
         externalSync: {
           pancake: `Pancake: ${value(payload, ["status", "order_status", "state"]) || "đã cập nhật"}`,
           lastSyncedAt: new Date().toISOString()
@@ -832,6 +842,14 @@ export class OrderSyncService {
       }
       updated += 1;
     };
+    // One broken order must not stop every other order from being updated.
+    const applySafely = async (payload: Record<string, unknown>, order: ShopOrder, remoteOrderId: string) => {
+      try {
+        await applyPayload(payload, order, remoteOrderId);
+      } catch (error) {
+        orderFailures.push(`${shortOrderCode(order.code)}: ${ExceptionHandler.message(error)}`);
+      }
+    };
     const processedCodes = new Set<string>();
     for (const summaryPayload of orderedRemote) {
       let payload = summaryPayload;
@@ -841,33 +859,34 @@ export class OrderSyncService {
       const order = localByCode.get(code) || localByPancakeId.get(remoteId);
       if (!order) continue;
       payload = detailByRemoteId.get(remoteId) || payload;
-      await applyPayload(payload, order, remoteOrderId);
+      await applySafely(payload, order, remoteOrderId);
       processedCodes.add(order.code);
     }
     for (const target of detailTargets) {
       if (processedCodes.has(target.order.code)) continue;
       const payload = detailByRemoteId.get(target.remoteKey);
       if (!payload) continue;
-      await applyPayload(payload, target.order, target.remoteId);
+      await applySafely(payload, target.order, target.remoteId);
     }
     if (patches.size) {
       for (const [code, patch] of patches.entries()) await updateOrder(code, patch);
       await PancakeLogger.write("info", "order.poll", `Đã cập nhật nhanh ${patches.size} đơn và tự chuyển ${posStatusesUpdated} trạng thái POS.`);
     }
-    if (detailFailures.length || posStatusFailures.length) {
+    if (detailFailures.length || posStatusFailures.length || orderFailures.length) {
       await PancakeLogger.write(
         "error",
         "order.poll",
         [
           detailFailures.length ? `${detailFailures.length} lỗi đọc chi tiết (${detailFailures.slice(0, 3).join("; ")})` : "",
-          posStatusFailures.length ? `${posStatusFailures.length} lỗi chuyển POS (${posStatusFailures.slice(0, 3).join("; ")})` : ""
+          posStatusFailures.length ? `${posStatusFailures.length} lỗi chuyển POS (${posStatusFailures.slice(0, 3).join("; ")})` : "",
+          orderFailures.length ? `${orderFailures.length} lỗi cập nhật đơn (${orderFailures.slice(0, 3).join("; ")})` : ""
         ].filter(Boolean).join(" | ")
       );
     }
     return {
       received: remote.length,
       detailed: detailByRemoteId.size,
-      detailErrors: detailTargets.length - detailByRemoteId.size,
+      detailErrors: detailTargets.length - detailByRemoteId.size + orderFailures.length,
       updated,
       posStatusesUpdated,
       posStatusErrors: posStatusFailures.length
