@@ -161,9 +161,22 @@ export function extractPancakeSystemId(payload: unknown) {
   return deepPancakeText(payload, ["system_id", "systemId"]);
 }
 
-export function extractPancakeTracking(payload: unknown): PancakeTrackingSnapshot {
+// Pancake keeps every replaced waybill in the order's change log and returns
+// object keys in no fixed order, so scanning the log picks an old code at random.
+function withoutChangeLog(payload: unknown, depth = 0): unknown {
+  if (!payload || typeof payload !== "object" || depth > 8) return payload;
+  if (Array.isArray(payload)) return payload.map((item) => withoutChangeLog(item, depth + 1));
+  return Object.fromEntries(Object.entries(payload)
+    .filter(([key]) => key !== "histories" && key !== "status_history")
+    .map(([key, item]) => [key, withoutChangeLog(item, depth + 1)]));
+}
+
+export function extractPancakeTracking(source: unknown): PancakeTrackingSnapshot {
+  const payload = withoutChangeLog(source);
   const trackingUrl = deepPancakeText(payload, trackingUrlKeys);
-  const trackingCode = findSpxCode(payload)
+  // extend_code is the waybill in use; extend_update may still list older ones.
+  const trackingCode = findSpxCode(deepPancakeText(payload, ["extend_code"]))
+    || findSpxCode(payload)
     || validTrackingCode(deepPancakeText(payload, trackingKeys))
     || trackingCodeFromUrl(trackingUrl);
   const carrier = normalizeCarrier(deepPancakeText(payload, [

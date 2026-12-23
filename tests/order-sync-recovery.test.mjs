@@ -59,10 +59,13 @@ async function leaseFor(store) {
   );
 }
 
+const handler = await load("@/lib/pancake/exception-handler", {});
+
 async function syncService(store, pancake, releaseOrder) {
   const { OrderSyncService } = await load("@/lib/pancake/order-sync-service", {
     "@/lib/data-store": { withExclusiveLease: await leaseFor(store) },
     "@/lib/orders": store.orders,
+    "@/lib/pancake/exception-handler": handler,
     "@/lib/order-readiness": { canCreatePancakeOrder: () => true },
     "@/lib/pancake/inventory-service": { InventoryService: class { releaseOrder(order) { return releaseOrder(order); } } },
     "@/lib/pancake/logger": { PancakeLogger: { write: async () => {} } },
@@ -217,3 +220,47 @@ for (const [name, code, expected] of [
     assert.deepEqual([result.updated, result.detailErrors], [expected.updated, 1]);
   });
 }
+
+test("vận đơn tạo lại: luôn lấy mã đang dùng, không lấy mã cũ trong lịch sử đơn", async () => {
+  const { extractPancakeTracking } = await import("../lib/pancake/tracking.ts");
+  const histories = [{ extend_code: { old: null, new: "SPXVN000000000OLD" } }];
+  const partner = {
+    extend_update: [{ tracking_id: "SPXVN000000000OLD" }, { tracking_id: "SPXVN000000000NEW" }],
+    extend_code: "SPXVN000000000NEW"
+  };
+  for (const payload of [{ histories, partner }, { partner, histories }, { detail: { histories, data: { partner } } }]) {
+    assert.equal(extractPancakeTracking(payload).trackingCode, "SPXVN000000000NEW");
+  }
+  assert.equal(extractPancakeTracking({ histories }).trackingCode, "");
+});
+
+test("đơn đã huỷ ở cả hai bên không bị đọc lại hay ghi lại", async () => {
+  const store = fakeStore({
+    ...paidOrder, status: "cancelled", pancakeOrderId: "5", pancakeStatus: "cancelled", shippingStatus: "cancelled", trackingCode: ""
+  });
+  let writes = 0;
+  store.orders.updateOrder = async () => { writes += 1; };
+  const reads = [];
+  const service = await syncService(store, {
+    allOrders: async () => [{ id: 5, status: 6, partner: { extend_code: "SPXVN000000000005" } }],
+    order: async (id) => { reads.push(id); return { id: 5, status: 6 }; }
+  });
+  const result = await service.pollStatuses({ detailLimit: 4 });
+  assert.deepEqual([result.updated, writes, reads], [0, 0, []]);
+});
+
+test("Pancake báo gọi quá nhiều thì dừng đọc chi tiết ngay trong lượt đó", async () => {
+  const orders = Array.from({ length: 20 }, (_, index) => ({
+    ...paidOrder, code: `BLW-261223000000-A${String(index).padStart(3, "0")}`, pancakeOrderId: String(index + 1), shippingStatus: "shipping"
+  }));
+  const store = fakeStore(null);
+  store.orders.readOrders = async () => orders;
+  let reads = 0;
+  const service = await syncService(store, {
+    allOrders: async () => orders.map((order) => ({ id: Number(order.pancakeOrderId), status: 2 })),
+    order: async () => { reads += 1; throw new handler.PancakeIntegrationError("You have reached the limit of requests", "PANCAKE_API_ERROR", 429, true); }
+  });
+  const result = await service.pollStatuses({ detailLimit: 20 });
+  assert.equal(reads, 5);
+  assert.equal(result.detailErrors, 5);
+});

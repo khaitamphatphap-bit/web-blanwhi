@@ -1,6 +1,6 @@
 import type { ShopOrder } from "@/lib/types";
 import { ApiClient } from "@/lib/pancake/api-client";
-import { PancakeIntegrationError } from "@/lib/pancake/exception-handler";
+import { isRateLimited, PancakeIntegrationError } from "@/lib/pancake/exception-handler";
 import { PancakeLogger } from "@/lib/pancake/logger";
 import type { PancakeVariation } from "@/lib/pancake/types";
 import { Validator } from "@/lib/pancake/validator";
@@ -404,7 +404,7 @@ export class PancakeService {
         });
       } catch (error) {
         lastError = error;
-        if (!(error instanceof PancakeIntegrationError) || !error.retryable || attempt === attempts - 1) throw error;
+        if (!(error instanceof PancakeIntegrationError) || !error.retryable || isRateLimited(error) || attempt === attempts - 1) throw error;
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
     }

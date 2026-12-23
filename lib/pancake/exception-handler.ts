@@ -10,6 +10,11 @@ export class PancakeIntegrationError extends Error {
   }
 }
 
+export function isRateLimited(error: unknown) {
+  return error instanceof PancakeIntegrationError
+    && (error.status === 429 || /limit of requests|too many requests/i.test(error.message));
+}
+
 export class ExceptionHandler {
   static normalize(error: unknown) {
     if (error instanceof PancakeIntegrationError) return error;
