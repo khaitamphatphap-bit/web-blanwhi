@@ -51,6 +51,10 @@ export async function syncVerifiedOrderToPos(order: ShopOrder) {
   try {
     return await new POSSyncService().confirmOrder(order);
   } catch (error) {
+    if ((error as { code?: string }).code === "ORDER_SYNC_IN_PROGRESS") {
+      await QueueHandler.enqueue("order.create", { orderCode: order.code, pancakeConnectionId: pancakeConnectionForOrder(order) }).catch(() => undefined);
+      return order;
+    }
     const message = error instanceof Error ? error.message : "Không gửi được đơn sang Pancake";
     const updated = await updateOrder(order.code, {
       externalSync: {

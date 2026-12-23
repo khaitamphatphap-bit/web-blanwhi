@@ -5,6 +5,7 @@ import { PancakeService } from "@/lib/pancake/pancake-service";
 import { pancakeConnectionForOrder } from "@/lib/pancake/connections";
 import { queryZaloPayPayment } from "@/lib/payment";
 import { markVerifiedPayment } from "@/lib/payment-confirmation";
+import { schedulePaidOrderSync } from "@/lib/order-sync-schedule";
 import type { ShopOrder } from "@/lib/types";
 import { isLegacyAutoCancelledZaloPayOrder } from "@/lib/zalopay-reservation-policy";
 
@@ -169,7 +170,11 @@ export async function refreshCustomerVisiblePaymentStatus(order: ShopOrder, opti
     await PancakeLogger.write("warning", "payment.customer.zalopay", error instanceof Error ? error.message : "Không kiểm tra được ZaloPay.", order.code);
     return order;
   });
-  if (current.status === "paid") return current;
+  if (current.status === "paid") {
+    // The callback never arrived, so nothing else will send this paid order.
+    await schedulePaidOrderSync(current);
+    return current;
+  }
   current = await verifyWithPancakeReadOnly(current).catch(async (error) => {
     await PancakeLogger.write("warning", "payment.customer.pancake", error instanceof Error ? error.message : "Không kiểm tra được Pancake.", current.code);
     return current;

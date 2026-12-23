@@ -16,7 +16,7 @@ test("COD lưu database trước và Pancake lỗi được đưa vào hàng đ�
   assert.match(createRoute, /Đã lưu đơn, chờ gửi Pancake/);
   assert.match(queue, /const attempts = job\.attempts \+ 1/);
   assert.match(queue, /Math\.min\(60, 2 \*\* attempts\) \* 60_000/);
-  assert.match(queue, /options: \{ limit\?: number; concurrency\?: number \}/);
+  assert.match(queue, /options: \{ limit\?: number; concurrency\?: number; eligible/);
 });
 
 test("ZaloPay lỗi hoặc treo có timeout và thông báo tường minh", () => {

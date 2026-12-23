@@ -57,10 +57,10 @@ test("worker chỉ hoàn tất khi bên thứ ba xác nhận và giữ job để
 });
 
 test("cron ưu tiên hàng đợi khách và xử lý theo lô hữu hạn", () => {
-  const queueIndex = pollCron.indexOf("QueueHandler.process");
+  const queueIndex = pollCron.indexOf("QueueHandler.drain");
   const reconciliationIndex = pollCron.indexOf("const paymentReservations =");
   assert.ok(queueIndex >= 0 && reconciliationIndex > queueIndex);
-  assert.match(pollCron, /\{ limit: 20, concurrency: 1 \}/);
+  assert.match(pollCron, /\{ limit: 20, concurrency: 3, budgetMs: 60_000 \}/);
   assert.match(queue, /slice\(0, limit\)/);
   assert.match(queue, /index \+= concurrency/);
   assert.match(queue, /failedJobs\.set\(job\.id/);

@@ -58,10 +58,9 @@ async function runMaintenance(request: Request, source: "cron" | "admin") {
     };
     // Drain durable customer-facing work first. The bounded batch prevents a
     // historical backlog from consuming the whole cron invocation.
-    // Each order update holds an advisory-lock connection while it reads and
-    // writes the authoritative record. Keep the durable queue sequential so a
-    // small serverless Postgres pool always has capacity for those operations.
-    const queue = await runStep("queue", () => QueueHandler.process(processOrderBackgroundJob, { limit: 20, concurrency: 1 }), { completed: 0, remaining: -1 });
+    // Each order update uses a single connection, so a few jobs can run together
+    // and still leave room in the small Postgres pool.
+    const queue = await runStep("queue", () => QueueHandler.drain(processOrderBackgroundJob, { limit: 20, concurrency: 3, budgetMs: 60_000 }), { completed: 0, remaining: -1 });
     const paymentReservations = await runStep("zalopay-reservations", () => expireStaleZaloPayReservations(Date.now(), { limit: 10, queryTimeoutMs: 2500, syncPos: false }), null);
     const paymentReceipts = await runStep("zalopay-receipts", () => reconcileUnappliedZaloPayReceipts(), null);
     const pendingPayments = await runStep("zalopay-pending", () => reconcilePendingZaloPayPayments(Date.now(), { limit: 10, queryTimeoutMs: 2500, syncPos: false }), null);

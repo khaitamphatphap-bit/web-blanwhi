@@ -4,9 +4,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { hasR2ImageStorage, listR2Keys, readR2Text, writeR2Text } from "@/lib/image-storage";
 
 type PgClient = {
-  query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
-  release: () => void;
+  query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>>; command?: string }>;
+  release: (error?: Error) => void;
 };
+
+type LockTransaction = { client: PgClient; active: boolean };
 
 type PgPool = {
   query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
@@ -78,7 +80,7 @@ type JsonStoreWriteOptions = {
 let poolPromise: Promise<PgPool> | null = null;
 let schemaReadyPromise: Promise<void> | null = null;
 const localStoreLocks = new Map<string, Promise<void>>();
-const databaseClientContext = new AsyncLocalStorage<PgClient>();
+const databaseClientContext = new AsyncLocalStorage<LockTransaction>();
 
 const databaseEnvNames = [
   // Self-hosted Postgres (VPS Singapore). Reverting this commit returns the
@@ -499,6 +501,13 @@ async function writeBlobJsonStore<T>(value: T) {
   return value;
 }
 
+// Only valid while the lock transaction is open. Work left running after the
+// commit must go back to the pool instead of using a released connection.
+function activeLockClient() {
+  const transaction = databaseClientContext.getStore();
+  return transaction?.active ? transaction.client : null;
+}
+
 async function getPool() {
   const url = databaseUrl();
   if (!url) return null;
@@ -521,7 +530,7 @@ async function getPool() {
         // Reuse the transaction connection while a lock action is running.
         // This prevents the lock itself and its nested reads/writes from
         // competing for separate slots in the small serverless pool.
-        query: (text: string, params?: unknown[]) => (databaseClientContext.getStore() || pool).query(text, params),
+        query: (text: string, params?: unknown[]) => (activeLockClient() || pool).query(text, params),
         connect: () => pool.connect()
       } satisfies PgPool;
     });
@@ -537,26 +546,35 @@ export async function withDataStoreLock<T>(name: string, action: () => Promise<T
     await ensureDatabaseSchema();
     const pool = await getPool();
     if (pool) {
-      const inheritedClient = databaseClientContext.getStore();
+      const inheritedClient = activeLockClient();
       if (inheritedClient) {
         await inheritedClient.query("select pg_advisory_xact_lock(hashtext($1))", [lockName]);
         return action();
       }
       const client = await pool.connect();
+      const transaction: LockTransaction = { client, active: true };
+      let brokenConnection: Error | undefined;
       try {
         await client.query("begin");
         await client.query("set local lock_timeout = '12s'");
         await client.query("select pg_advisory_xact_lock(hashtext($1))", [lockName]);
-        try {
-          const result = await databaseClientContext.run(client, action);
-          await client.query("commit");
-          return result;
-        } catch (error) {
-          await client.query("rollback").catch(() => undefined);
-          throw error;
-        }
+        const result = await databaseClientContext.run(transaction, action);
+        transaction.active = false;
+        // Postgres answers COMMIT with ROLLBACK, without an error, when an
+        // earlier statement failed. Never report that lost write as saved.
+        const commit = await client.query("commit");
+        if (commit.command === "ROLLBACK") throw new Error("Database đã hủy giao dịch nên dữ liệu chưa được lưu. Vui lòng thử lại.");
+        return result;
+      } catch (error) {
+        transaction.active = false;
+        // Also covers a lock timeout: without this rollback the connection
+        // returns to the pool aborted and breaks every later request.
+        await client.query("rollback").catch((rollbackError) => {
+          brokenConnection = rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError));
+        });
+        throw error;
       } finally {
-        client.release();
+        client.release(brokenConnection);
       }
     }
   }
@@ -1029,6 +1047,9 @@ async function readJsonStoreUncached<T>(filename: string, fallback: T): Promise<
 const jsonStoreReadRequests = new Map<string, Promise<unknown>>();
 
 export async function readJsonStore<T>(filename: string, fallback: T): Promise<T> {
+  // A lock holder must read what is committed now. Joining a read that started
+  // before the lock was taken returns a stale value and loses a stock update.
+  if (activeLockClient()) return readJsonStoreUncached(filename, fallback);
   const current = jsonStoreReadRequests.get(filename) as Promise<T> | undefined;
   if (current) return current;
 
@@ -1607,6 +1628,49 @@ export async function deleteEphemeralJsonRecord(namespace: string, itemKey: stri
     delete records[itemKey];
     await writeJsonStore(`${namespace}-ephemeral.json`, records);
   });
+}
+
+// Runs one action at a time per name across all server instances. Unlike
+// withDataStoreLock it holds no database connection meanwhile, so it is safe
+// around slow calls to Pancake. The lease expires if its server is killed.
+export async function withExclusiveLease<T>(
+  name: string,
+  action: (waited: boolean) => Promise<T>,
+  onBusy: () => Promise<T>,
+  options: { ttlSeconds?: number; waitMs?: number; pollMs?: number } = {}
+): Promise<T> {
+  if (!hasDatabase()) return withDataStoreLock(`lease:${name}`, () => action(true));
+  await ensureDatabaseSchema();
+  const pool = await getPool();
+  if (!pool) throw new Error("Không kết nối được database để giữ lượt xử lý.");
+  const owner = crypto.randomUUID();
+  const deadline = Date.now() + (options.waitMs ?? 8_000);
+  let waited = false;
+  for (;;) {
+    const claimed = await pool.query(
+      `insert into blanwhi_ephemeral_store as lease
+         (namespace, item_key, item_value, client_updated_at, updated_at, expires_at)
+       values ('exclusive-lease', $1, jsonb_build_object('owner', $2::text), 0, now(), now() + make_interval(secs => $3::integer))
+       on conflict (namespace, item_key)
+       do update set item_value = excluded.item_value, updated_at = now(), expires_at = excluded.expires_at
+       where lease.expires_at <= now()
+       returning item_key`,
+      [name, owner, Math.max(10, Math.floor(options.ttlSeconds ?? 180))]
+    );
+    if (claimed.rows.length) break;
+    if (Date.now() >= deadline) return onBusy();
+    waited = true;
+    await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 400));
+  }
+  try {
+    return await action(waited);
+  } finally {
+    // An expired lease may already belong to someone else: delete only ours.
+    await pool.query(
+      "delete from blanwhi_ephemeral_store where namespace = 'exclusive-lease' and item_key = $1 and item_value->>'owner' = $2",
+      [name, owner]
+    ).catch(() => undefined);
+  }
 }
 
 export async function readJsonStoreHistory<T>(filename: string, limit = 100): Promise<T[]> {

@@ -30,7 +30,7 @@ export class QueueHandler {
 
   static async process(
     processor: (job: PancakeQueueJob) => Promise<void>,
-    options: { limit?: number; concurrency?: number } = {}
+    options: { limit?: number; concurrency?: number; eligible?: (job: PancakeQueueJob, now: number) => boolean } = {}
   ) {
     const leaseMs = 2 * 60_000;
     const limit = Math.max(1, Math.min(100, Math.floor(options.limit || 20)));
@@ -38,7 +38,8 @@ export class QueueHandler {
     const claimed = await withDataStoreLock("pancake-queue", async () => {
       const queue = await this.list();
       const now = Date.now();
-      const ready = queue.filter((job) => new Date(job.availableAt).getTime() <= now).slice(0, limit);
+      const ready = queue.filter((job) => new Date(job.availableAt).getTime() <= now
+        && (!options.eligible || options.eligible(job, now))).slice(0, limit);
       if (!ready.length) return [];
       const readyIds = new Set(ready.map((job) => job.id));
       await writeJsonStore("pancake-queue.json", queue.map((job) => readyIds.has(job.id)
@@ -80,5 +81,20 @@ export class QueueHandler {
     });
 
     return { completed: completedIds.size, remaining };
+  }
+
+  // Repeats process() until nothing is due, nothing succeeds (Pancake is down)
+  // or the time budget is spent.
+  static async drain(
+    processor: (job: PancakeQueueJob) => Promise<void>,
+    options: { limit?: number; concurrency?: number; eligible?: (job: PancakeQueueJob, now: number) => boolean; budgetMs?: number } = {}
+  ) {
+    const deadline = Date.now() + (options.budgetMs ?? 25_000);
+    let completed = 0;
+    for (;;) {
+      const batch = await this.process(processor, options);
+      completed += batch.completed;
+      if (!batch.completed || !batch.remaining || Date.now() >= deadline) return { completed, remaining: batch.remaining };
+    }
   }
 }

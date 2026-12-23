@@ -2,6 +2,7 @@ import { readIntegrationConfig } from "@/lib/integrations";
 import { readOrders, updateOrder } from "@/lib/orders";
 import { queryZaloPayPayment } from "@/lib/payment";
 import { markVerifiedPayment, syncVerifiedOrderToPos } from "@/lib/payment-confirmation";
+import { schedulePaidOrderSync } from "@/lib/order-sync-schedule";
 import { InventoryService } from "@/lib/pancake/inventory-service";
 import {
   isExpiredPendingZaloPayReservation,
@@ -62,7 +63,7 @@ export async function expireStaleZaloPayReservations(now = Date.now(), options: 
           paymentProviderOrderId: payment.app_trans_id,
           providerMessage: "ZaloPay verified before releasing expired inventory reservation"
         });
-        if (options.syncPos === false) void syncVerifiedOrderToPos(paid).catch(() => undefined);
+        if (options.syncPos === false) await schedulePaidOrderSync(paid);
         else await syncVerifiedOrderToPos(paid);
         summary.paid += 1;
         return;
@@ -126,7 +127,7 @@ export async function reconcilePendingZaloPayPayments(now = Date.now(), options:
           paymentVerificationAttempts: attempts,
           paymentVerificationStatus: "verified"
         }) || paid;
-        if (options.syncPos === false) void syncVerifiedOrderToPos(verified).catch(() => undefined);
+        if (options.syncPos === false) await schedulePaidOrderSync(verified);
         else await syncVerifiedOrderToPos(verified);
         summary.paid += 1;
         return;

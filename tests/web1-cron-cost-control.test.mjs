@@ -13,7 +13,7 @@ test("web 1 không còn hai lịch quét database chồng nhau", () => {
 });
 
 test("cron hợp nhất vẫn giữ đủ tác vụ phục hồi nhưng theo lô hữu hạn", () => {
-  const queueIndex = cron.indexOf("QueueHandler.process");
+  const queueIndex = cron.indexOf("QueueHandler.drain");
   const restoreIndex = cron.indexOf("missingPancakeOrders(maintenanceOrders)");
   const statusIndex = cron.indexOf("remotePageLimit: 2");
   const trackingIndex = cron.indexOf("refreshMissingPancakeTracking(latestOrders");

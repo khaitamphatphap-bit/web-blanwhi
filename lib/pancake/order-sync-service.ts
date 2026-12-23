@@ -1,3 +1,4 @@
+import { withExclusiveLease } from "@/lib/data-store";
 import { findOrderByCode, readOrders, readOrdersByPancakeId, updateOrder } from "@/lib/orders";
 import { canCreatePancakeOrder } from "@/lib/order-readiness";
 import { ExceptionHandler } from "@/lib/pancake/exception-handler";
@@ -376,8 +377,27 @@ export class OrderSyncService {
     return updated || order;
   }
 
-  async create(order: ShopOrder, enqueueOnFailure = true) {
+  // The payment callback, the customer's return page and the retry queue can all
+  // send the same order at once. Searching Pancake first cannot stop that: each
+  // finds nothing and creates its own copy. Only one sender may run per order.
+  async create(order: ShopOrder, enqueueOnFailure = true): Promise<ShopOrder> {
     this.assertOwns(order);
+    return withExclusiveLease(
+      `pancake-create:${order.code.trim().toUpperCase()}`,
+      async (waited) => {
+        if (waited) {
+          const sent = await findOrderByCode(order.code);
+          if (sent && pancakeOrderId(sent)) return sent;
+        }
+        return this.createExclusive(order, enqueueOnFailure);
+      },
+      async () => {
+        throw new PancakeIntegrationError("Đơn đang được một tiến trình khác gửi sang Pancake.", "ORDER_SYNC_IN_PROGRESS", 409, true);
+      }
+    );
+  }
+
+  private async createExclusive(order: ShopOrder, enqueueOnFailure: boolean) {
     const latest = await findOrderByCode(order.code);
     if (latest?.status === "cancelled") return latest;
     const current = await this.refreshItemLinks(latest || order);
@@ -680,12 +700,23 @@ export class OrderSyncService {
     const rotatingDetailLimit = remote.length ? Math.min(remote.length, detailLimit) : 0;
     const detailStart = remote.length && rotatingDetailLimit ? (Math.floor(Date.now() / 15000) * rotatingDetailLimit) % remote.length : 0;
     const orderedRemote = [...remote.slice(detailStart), ...remote.slice(0, detailStart)];
-    const priorityDetailTargets = localOrders.flatMap((order) => {
+    const listedRemoteIds = new Set(remote.map((payload) => externalId(payload).trim().toUpperCase()));
+    const activeDetailTargets = localOrders.flatMap((order) => {
       const remoteId = pancakeOrderId(order).trim();
       if (!remoteId || order.deliveryType === "express" || order.status === "cancelled") return [];
       if (order.trackingCode && finalDetailStatuses.has(order.shippingStatus || "unknown")) return [];
       return [{ remoteId, remoteKey: remoteId.toUpperCase(), order }];
     });
+    // Pancake lists only its newest orders. Older ones are updated by nothing
+    // else once a webhook is lost, so read them by ID, a random slice each run,
+    // using at most half of the budget.
+    const unlistedTargets = activeDetailTargets.filter((target) => !listedRemoteIds.has(target.remoteKey));
+    const unlistedLimit = Math.min(unlistedTargets.length, Math.ceil(detailLimit / 2));
+    const unlistedStart = Math.floor(Math.random() * unlistedTargets.length);
+    const priorityDetailTargets = [
+      ...[...unlistedTargets.slice(unlistedStart), ...unlistedTargets.slice(0, unlistedStart)].slice(0, unlistedLimit),
+      ...activeDetailTargets.filter((target) => listedRemoteIds.has(target.remoteKey))
+    ];
     const rotatingDetailTargets = orderedRemote.flatMap((payload) => {
       const code = value(payload, ["custom_id", "partner_order_id", "external_order_id", "order_code", "code"]).replace(/^BLANWHI:/i, "").trim().toUpperCase();
       const remoteId = externalId(payload).trim();

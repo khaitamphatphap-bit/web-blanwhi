@@ -1,12 +1,12 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/api-errors";
 import { readIntegrationConfig } from "@/lib/integrations";
 import { findOrderByCode } from "@/lib/orders";
 import { verifyZaloPayBody } from "@/lib/payment";
-import { markVerifiedPayment, syncVerifiedOrderToPos } from "@/lib/payment-confirmation";
+import { markVerifiedPayment } from "@/lib/payment-confirmation";
+import { schedulePaidOrderSync } from "@/lib/order-sync-schedule";
 import { recordPaymentOrphan } from "@/lib/payment-orphans";
 import { recordVerifiedZaloPayReceipt, updateZaloPayReceipt } from "@/lib/zalopay-payment-receipts";
-import { QueueHandler } from "@/lib/pancake/queue-handler";
 
 export async function POST(request: Request) {
   let receiptId = "";
@@ -79,13 +79,7 @@ export async function POST(request: Request) {
       attempts: receipt.attempts + 1,
       message: "Đã cập nhật đơn sang trạng thái đã thanh toán."
     });
-    const queued = await QueueHandler.enqueue("order.create", { orderCode: paid.code }).catch(() => null);
-    after(async () => {
-      const synced = await syncVerifiedOrderToPos(paid);
-      if (queued && (synced.pancakeOrderId || synced.pancakeStatus === "packing")) {
-        await QueueHandler.remove(queued.id);
-      }
-    });
+    await schedulePaidOrderSync(paid);
 
     return NextResponse.json({ return_code: 1, return_message: "success" });
   } catch (error) {

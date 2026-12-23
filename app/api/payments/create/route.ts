@@ -8,6 +8,7 @@ import { InventoryService } from "@/lib/pancake/inventory-service";
 import { buildProductInventory } from "@/lib/product-inventory";
 import { readAuthoritativeShippingConfig, readSiteContent, type SiteContent } from "@/lib/site-content";
 import { POSSyncService } from "@/lib/services/pos-sync-service";
+import { retryDueOrderJobs } from "@/lib/order-sync-schedule";
 import { QueueHandler } from "@/lib/pancake/queue-handler";
 import { calculateStandardShipping } from "@/lib/shipping-pricing";
 import { zaloPayReservationExpiresAt } from "@/lib/zalopay-reservation";
@@ -104,6 +105,7 @@ function schedulePosSync(order: ShopOrder, queuedJobId?: string) {
     try {
       await new POSSyncService().confirmOrder(order);
       if (queuedJobId) await QueueHandler.remove(queuedJobId);
+      await retryDueOrderJobs().catch(() => undefined);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Không thể đồng bộ đơn sang Pancake.";
       await updateOrder(order.code, {
