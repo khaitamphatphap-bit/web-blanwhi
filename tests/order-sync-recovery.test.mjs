@@ -61,7 +61,7 @@ async function leaseFor(store) {
 
 const handler = await load("@/lib/pancake/exception-handler", {});
 
-async function syncService(store, pancake, releaseOrder) {
+async function syncService(store, pancake, releaseOrder, connectionOf = () => "shop-1") {
   const { OrderSyncService } = await load("@/lib/pancake/order-sync-service", {
     "@/lib/data-store": { withExclusiveLease: await leaseFor(store) },
     "@/lib/orders": store.orders,
@@ -72,7 +72,7 @@ async function syncService(store, pancake, releaseOrder) {
     "@/lib/pancake/pancake-service": { PancakeService: class {} },
     "@/lib/pancake/connection-product-links": { applyConnectionProductLinks: async (order) => order },
     "@/lib/pancake/queue-handler": { QueueHandler: { enqueue: async () => {} } },
-    "@/lib/pancake/connections": { pancakeConnectionForOrder: () => "shop-1" }
+    "@/lib/pancake/connections": { pancakeConnectionForOrder: connectionOf }
   });
   return new OrderSyncService({ connectionId: () => "shop-1", posOrderCode: (code) => code, ...pancake });
 }
@@ -263,4 +263,38 @@ test("Pancake báo gọi quá nhiều thì dừng đọc chi tiết ngay trong l
   const result = await service.pollStatuses({ detailLimit: 20 });
   assert.equal(reads, 5);
   assert.equal(result.detailErrors, 5);
+});
+
+test("webhook POS 2 dùng mã rút gọn vẫn vào đúng đơn khi web chưa lưu mã liên kết", async () => {
+  const { pancakePosOrderCode } = await load("@/lib/order-code", {});
+  const connectionOf = (order) => order.pancakeConnectionId || "shop-1";
+  const payload = { id: 2009, custom_id: "B61223000000AAAA", status: 2 };
+  const receive = async (orders) => {
+    const store = fakeStore(orders[0]);
+    const updates = [];
+    store.orders.findOrderByCode = async (code) => orders.find((order) => order.code === code) || null;
+    store.orders.readOrders = async () => orders;
+    store.orders.readOrdersByPancakeId = async () => orders;
+    store.orders.updateOrder = async (code, patch) => { updates.push([code, patch.shippingStatus]); return { code, ...patch }; };
+    const service = await syncService(store, {
+      connectionId: () => "shop-2",
+      posOrderCode: (code) => pancakePosOrderCode(code, "shop-2")
+    }, undefined, connectionOf);
+    return { result: service.applyRemoteUpdate(payload), updates };
+  };
+  const mine = { ...paidOrder, pancakeConnectionId: "shop-2" };
+
+  const matched = await receive([{ ...mine, code: "BLW-261223000000-BBBB" }, mine]);
+  await matched.result;
+  assert.deepEqual(matched.updates, [[mine.code, "shipping"]]);
+
+  for (const [name, orders] of [
+    ["đơn của POS 1", [paidOrder]],
+    ["đơn đã liên kết đơn Pancake khác", [{ ...mine, pancakeOrderId: "77" }]],
+    ["hai đơn cùng mã rút gọn", [{ ...mine, code: `${mine.code}1` }, { ...mine, code: `${mine.code}2` }]]
+  ]) {
+    const refused = await receive(orders);
+    await assert.rejects(refused.result, /Không tìm thấy đơn/, name);
+    assert.deepEqual(refused.updates, [], name);
+  }
 });

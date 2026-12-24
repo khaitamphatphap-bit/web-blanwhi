@@ -644,6 +644,18 @@ export class OrderSyncService {
     return { checked: candidates.length, found, cancelled, alreadyCancelled, queued, errors: errors.slice(0, 20) };
   }
 
+  // Shop 2 knows an order only by its short POS code. If Pancake created the
+  // order but its reply was lost, no Pancake ID is saved here to match either.
+  private async findUnlinkedOrderByPosCode(posCode: string) {
+    const wanted = posCode.trim().toUpperCase();
+    if (!/^B[A-Z0-9]{15}$/.test(wanted)) return null;
+    // An order already linked to another Pancake ID must not follow this one.
+    const matches = (await readOrders()).filter((candidate) => this.owns(candidate)
+      && !pancakeOrderId(candidate)
+      && this.pancake.posOrderCode(candidate.code) === wanted);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   async applyRemoteUpdate(payload: Record<string, unknown>, matchedOrder?: ShopOrder) {
     const code = value(payload, ["custom_id", "partner_order_id", "external_order_id", "order_code", "code"]).replace(/^BLANWHI:/i, "");
     let order = matchedOrder || (code ? await findOrderByCode(code) : null);
@@ -652,6 +664,7 @@ export class OrderSyncService {
       if (remoteId) order = (await readOrdersByPancakeId(remoteId)).find((candidate) => this.owns(candidate)
         && pancakeOrderId(candidate).trim().toUpperCase() === remoteId) || null;
     }
+    if (!order) order = await this.findUnlinkedOrderByPosCode(code);
     if (!order && !code) throw new PancakeIntegrationError("Dữ liệu Pancake thiếu mã đơn website hoặc Pancake Order ID.", "REMOTE_ORDER_CODE_MISSING", 400);
     if (!order) throw new PancakeIntegrationError(`Không tìm thấy đơn ${code}.`, "ORDER_NOT_FOUND", 404);
     this.assertOwns(order);
