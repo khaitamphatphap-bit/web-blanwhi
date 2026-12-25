@@ -15,6 +15,7 @@ import {
   zaloPayRefundRequestId
 } from "@/lib/payment";
 import type { ShopOrder } from "@/lib/types";
+import { classifyRefundQuery } from "@/lib/zalopay-refund-status";
 
 type OrphanRefundAudit = {
   appTransId: string;
@@ -182,8 +183,8 @@ async function reconcileExistingAudit(
   if (!audit?.mRefundId || audit.status === "succeeded" || audit.status === "blocked") return audit;
   try {
     const result = await queryZaloPayRefund(audit.mRefundId, config.payment);
-    const refundStatus = Number(result.refund_status || 0);
-    if (refundStatus === 1) {
+    const status = classifyRefundQuery(result);
+    if (status === "succeeded") {
       return saveAudit({
         ...audit,
         status: "succeeded",
@@ -192,7 +193,7 @@ async function reconcileExistingAudit(
         updatedAt: new Date().toISOString()
       });
     }
-    if (refundStatus === 2) {
+    if (status === "failed") {
       return saveAudit({
         ...audit,
         status: "failed",
@@ -200,7 +201,7 @@ async function reconcileExistingAudit(
         updatedAt: new Date().toISOString()
       });
     }
-    if (refundStatus === 3) {
+    if (status === "processing") {
       return saveAudit({
         ...audit,
         status: "pending",
@@ -216,10 +217,10 @@ async function reconcileExistingAudit(
 
 function lockedReason(audit: OrphanRefundAudit | null) {
   if (audit?.status === "succeeded") return "Giao dịch này đã hoàn tiền và đã được khóa hoàn lần nữa.";
-  if (audit?.status === "pending") return "Lệnh hoàn tiền đã được gửi và đang xử lý. Hệ thống sẽ không gửi lệnh thứ hai.";
+  if (audit?.status === "pending") return "Chưa có kết quả hoàn tiền cuối cùng. Hệ thống khóa gửi lại để tránh hoàn trùng.";
   if (audit?.status === "blocked") return audit.message;
   if (audit?.status === "failed" && audit.mRefundId) {
-    return "Lần hoàn trước đã có mã yêu cầu nhưng ZaloPay báo thất bại. Công cụ khóa gửi lại để tránh hoàn trùng; cần đối chiếu ZaloPay trước.";
+    return "Chưa xác nhận hoàn tiền. Công cụ khóa gửi lại để tránh hoàn trùng; cần đối chiếu ZaloPay trước.";
   }
   return "";
 }

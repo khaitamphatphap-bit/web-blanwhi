@@ -20,6 +20,9 @@ async function fetchZaloPayJson<T>(url: string, init: RequestInit, operation: st
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     const text = await response.text();
+    if (url === zaloPayProductionEndpoint("refund") && (!text.trim() || (!response.ok && !text.trimStart().startsWith("{")))) {
+      throw new Error(`API hoàn tiền ZaloPay trả HTTP ${response.status}, chưa xác nhận đã nhận lệnh. Kiểm tra mã hoàn trước khi gửi lại.`);
+    }
     let result: T;
     try {
       result = JSON.parse(text || "{}") as T;

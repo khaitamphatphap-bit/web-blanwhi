@@ -487,15 +487,16 @@ export function OrdersAdmin({
   }
 
   async function refundZaloPayOrder(order: ShopOrder) {
-    if (!window.confirm(`Hoàn ${money(order.total)} qua ZaloPay cho đơn ${shortOrderCode(order.code)}?`)) return;
+    if (!order.refundTransactionId && !window.confirm(`Hoàn ${money(order.total)} qua ZaloPay cho đơn ${shortOrderCode(order.code)}?`)) return;
     setBusyCode(`${order.code}-refund`);
     setMessage("");
     try {
-      const response = await fetch(`/api/admin/orders/${encodeURIComponent(order.code)}/refund`, { method: "POST" });
+      const mode = order.refundTransactionId ? "?checkOnly=1" : "";
+      const response = await fetch(`/api/admin/orders/${encodeURIComponent(order.code)}/refund${mode}`, { method: "POST" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Không gửi được yêu cầu hoàn tiền ZaloPay.");
       await refreshOrders();
-      setMessage(`Đã gửi yêu cầu hoàn tiền ZaloPay cho đơn ${shortOrderCode(order.code)}.`);
+      setMessage(`${shortOrderCode(order.code)}: ${data.order?.refundMessage || refundStatusLabel(data.order?.refundStatus)}`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Không gửi được yêu cầu hoàn tiền ZaloPay.");
     } finally {
@@ -958,7 +959,7 @@ export function OrdersAdmin({
                               disabled={busyCode === `${order.code}-refund`}
                               className="mt-3 h-9 border border-black bg-black px-3 text-xs uppercase text-white disabled:opacity-50"
                             >
-                              {busyCode === `${order.code}-refund` ? "Đang gửi..." : "Hoàn tiền ZaloPay"}
+                              {busyCode === `${order.code}-refund` ? "Đang kiểm tra..." : order.refundTransactionId ? "Kiểm tra hoàn tiền" : "Hoàn tiền ZaloPay"}
                             </button>
                           )}
                         </div>

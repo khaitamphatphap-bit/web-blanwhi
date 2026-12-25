@@ -7,6 +7,7 @@ import type { ShopOrder } from "@/lib/types";
 import { isLegacyAutoCancelledZaloPayOrder } from "@/lib/zalopay-reservation-policy";
 import { QueueHandler } from "@/lib/pancake/queue-handler";
 import { pancakeConnectionForOrder } from "@/lib/pancake/connections";
+import { classifyRefundQuery } from "@/lib/zalopay-refund-status";
 
 type VerifiedPayment = Partial<Pick<ShopOrder, "transactionId" | "providerOrderId" | "paymentProviderOrderId" | "providerMessage">>;
 
@@ -83,20 +84,18 @@ export async function reconcileZaloPayPayment(order: ShopOrder, paymentConfig: I
   return options.syncPos === false ? paid : syncVerifiedOrderToPos(paid);
 }
 
-function refundResponseIsProcessing(result: { return_code?: number; sub_return_code?: number; refund_status?: number; return_message?: string; sub_return_message?: string }) {
-  const message = `${result.return_message || ""} ${result.sub_return_message || ""}`;
-  return Number(result.refund_status || 0) === 3
-    || Number(result.return_code || 0) === 3
-    || [-1, -16].includes(Number(result.sub_return_code || 0))
-    || /đang\s*(refund|hoàn|xử lý)|refunding|refund\s*in\s*progress|processing/i.test(message);
-}
-
 export async function reconcileZaloPayRefund(order: ShopOrder, paymentConfig: IntegrationConfig["payment"]) {
   const canRecheck = order.refundStatus === "pending" || order.refundStatus === "failed";
   if (order.paymentMethod !== "zalopay" || !canRecheck) return order;
 
   try {
     const payment = await queryZaloPayPayment(order, paymentConfig);
+    if (Number(payment.refund_status) === 4) {
+      return await updateOrder(order.code, {
+        refundStatus: "failed",
+        refundMessage: "ZaloPay báo đã hoàn một phần. Cần đối chiếu số tiền trước khi xử lý tiếp."
+      }) || order;
+    }
     if (Number(payment.refund_status || 0) === 1) {
       return await updateOrder(order.code, {
         refundStatus: "succeeded",
@@ -111,23 +110,21 @@ export async function reconcileZaloPayRefund(order: ShopOrder, paymentConfig: In
   const refundRequestId = order.refundTransactionId || order.refundId;
   if (!refundRequestId) return order;
   const result = await queryZaloPayRefund(refundRequestId, paymentConfig);
-  const refundStatus = Number(result.refund_status || 0);
-  const returnCode = Number(result.return_code || 0);
-  const processing = refundResponseIsProcessing(result);
-  if (refundStatus === 1 || (refundStatus === 0 && returnCode === 1 && !processing)) {
+  const status = classifyRefundQuery(result);
+  if (status === "succeeded") {
     return await updateOrder(order.code, {
       refundStatus: "succeeded",
       refundMessage: "Đã hoàn tiền qua ZaloPay. Liên hệ Zalo 0866561480 để được hỗ trợ thêm.",
       refundedAt: new Date().toISOString()
     }) || order;
   }
-  if (processing) {
+  if (status === "processing") {
     return await updateOrder(order.code, {
       refundStatus: "pending",
       refundMessage: "ZaloPay đang xử lý hoàn tiền về tài khoản khách. Liên hệ Zalo 0866561480 để được hỗ trợ thêm."
     }) || order;
   }
-  if (refundStatus === 2 || returnCode === 2) {
+  if (status === "failed") {
     return await updateOrder(order.code, {
       refundStatus: "failed",
       refundMessage: `${result.sub_return_message || result.return_message || "ZaloPay báo hoàn tiền thất bại."} Liên hệ Zalo 0866561480 để được hỗ trợ thêm.`

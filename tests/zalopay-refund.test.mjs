@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { buildZaloPayRefundRequestId } from "../lib/zalopay-refund-id.ts";
+import { classifyRefundQuery } from "../lib/zalopay-refund-status.ts";
+
+test("Chỉ xác nhận hoàn tiền từ kết quả truy vấn, không suy diễn từ dữ liệu thiếu", () => {
+  assert.equal(classifyRefundQuery({ return_code: 1, sub_return_code: 1 }), "succeeded");
+  assert.equal(classifyRefundQuery({ return_code: 2, sub_return_message: "Không tìm thấy giao dịch refund" }), "failed");
+  assert.equal(classifyRefundQuery({ return_code: 3 }), "processing");
+  assert.equal(classifyRefundQuery({ return_code: 1, sub_return_code: -16 }), "processing");
+  assert.equal(classifyRefundQuery({ return_code: 1, refund_status: 4 }), "unknown");
+  assert.equal(classifyRefundQuery({}), "unknown");
+});
 
 const order = {
   code: "BLW-260904-REFUND-TEST",

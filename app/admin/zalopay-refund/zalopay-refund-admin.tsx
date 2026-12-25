@@ -32,7 +32,7 @@ function money(value: number) {
 
 function refundLabel(status?: RefundAudit["status"]) {
   if (status === "succeeded") return "Đã hoàn tiền";
-  if (status === "pending") return "ZaloPay đang xử lý";
+  if (status === "pending") return "Chờ xác nhận từ ZaloPay";
   if (status === "failed") return "Hoàn tiền thất bại";
   if (status === "blocked") return "Đã khóa hoàn tiền";
   return "Chưa hoàn tiền";
@@ -185,7 +185,7 @@ export function ZaloPayRefundAdmin() {
 
           {(lookup.lockReason || lookup.refund?.message) && (
             <p className={`mt-5 border p-4 text-sm ${lookup.refund?.status === "succeeded" ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
-              {lookup.lockReason || lookup.refund?.message}
+              {lookup.refund?.message} {lookup.lockReason}
             </p>
           )}
 

@@ -6,7 +6,7 @@ import { requestAutomaticZaloPayRefund } from "@/lib/zalopay-refund-service";
 
 type Params = { params: Promise<{ code: string }> };
 
-export async function POST(_request: Request, { params }: Params) {
+export async function POST(request: Request, { params }: Params) {
   try {
     const { code } = await params;
     const order = await findOrderByCode(code);
@@ -14,6 +14,9 @@ export async function POST(_request: Request, { params }: Params) {
     if (order.status !== "cancelled") return NextResponse.json({ error: "Chỉ hoàn tiền cho đơn đã hủy." }, { status: 409 });
     if (order.paymentMethod !== "zalopay" || !order.transactionId) {
       return NextResponse.json({ error: "Đơn chưa có giao dịch ZaloPay đã thanh toán để hoàn tiền." }, { status: 409 });
+    }
+    if (new URL(request.url).searchParams.get("checkOnly") === "1" && !order.refundTransactionId) {
+      return NextResponse.json({ error: "Không tìm thấy mã hoàn tiền. Vui lòng tải lại đơn." }, { status: 409 });
     }
     const result = await requestAutomaticZaloPayRefund(order, await readIntegrationConfig(), "Hoan tien don hang da huy");
     return NextResponse.json({ ok: true, order: result });
